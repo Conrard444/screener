@@ -958,8 +958,9 @@ details[open] > summary{margin-bottom:4px}
     </div>
     <div class="status" id="aanbStatus"></div>
     <p class="sub" style="margin-top:10px">
-      De lijst rangschikt het laatst gescreende universum op <b>vier vaste profielen samen</b>:
-      momentum (kort, reactief), waarde (lang), groei (kort) en kwaliteit (lang).
+      De lijst rangschikt het laatst gescreende universum op <b>vijf vaste profielen samen</b>:
+      momentum (kort, reactief), waarde (lang), groei (kort), kwaliteit (lang) en de Magic Formula
+      van Greenblatt (winstrendement + kapitaalrendement, ranggewijs).
       Een aandeel moet het op <em>alle</em> profielen goed doen om bovenaan te staan
       &mdash; &eacute;&eacute;n hete factor is niet genoeg, wat precies het verschil is met de gewone
       screener waar &eacute;&eacute;n weging de boer bepaalt. Posities die je al hebt verdwijnen uit de
@@ -1878,7 +1879,7 @@ var KERNVELDEN=[
   'pe','peNorm','pb','peg','peVsHist',
   // winstgevendheid en kwaliteit
   'roe','roce','margin','piotroski','altmanZ','roicSpread','aaqs',
-  'profitContinuity','beneishFlag',
+  'profitContinuity','beneishFlag','beneishM','montierC',
   // groei
   'revG','epsG',
   // koers en momentum
@@ -2193,6 +2194,32 @@ var SECTOR={
   "0001.HK":"Holding","0019.HK":"Holding","0656.HK":"Holding","0142.HK":"Holding","0004.HK":"Holding",
   "BRK-B":"Holding","BRK-A":"Holding","L":"Holding","IEP":"Holding","JARLF":"Holding"
 };
+// Vertaaltabel Engelse sector-/industrie-namen (Finnhub-classificaties, FinanceDatabase-
+// sectoren) naar de eigen Nederlandse taxonomie. E\u00e9n plek voor alle bronnen: de ETF-dekkingsmeting
+// (Finnhub-holdings) en het sleutelloze archief (FinanceDatabase) delen dezelfde vertaling.
+var SECTOR_NORM={
+  "Technology":"Technologie","Technologie":"Technologie","Software":"Technologie","Semiconductors":"Technologie",
+  "Financial Services":"Financieel","Banks":"Financieel","Banking":"Financieel",
+  "Healthcare":"Gezondheidszorg","Health Care":"Gezondheidszorg","Pharmaceuticals":"Gezondheidszorg","Biotechnology":"Gezondheidszorg",
+  "Energy":"Energie","Oil & Gas":"Energie",
+  "Consumer Cyclical":"Consument","Consumer Defensive":"Consument","Retail":"Consument","Consumer Goods":"Consument",
+  "Industrials":"Industrieel","Industrial":"Industrieel",
+  "Utilities":"Nuts",
+  "Communication Services":"Communicatie","Telecommunication":"Communicatie",
+  "Basic Materials":"Materialen","Materials":"Materialen",
+  "Real Estate":"Vastgoed"
+};
+function normaliseerSector(s){
+  if(!s)return null;
+  var k=String(s).trim();
+  var direct=SECTOR_NORM[k];
+  if(direct)return direct;
+  var lk=k.toLowerCase();
+  for(var naam in SECTOR_NORM){
+    if(naam.toLowerCase()===lk)return SECTOR_NORM[naam];
+  }
+  return null;
+}
 // VIE-structuur: je koopt een contractuele claim op de winst, geen direct eigendom.
 // Komt voor bij Chinese internetbedrijven met een Amerikaanse of HK-notering.
 var VIE_RISK={BABA:1,PDD:1,JD:1,BIDU:1,NTES:1,TCOM:1,BILI:1,ZTO:1,
@@ -2684,6 +2711,83 @@ function showLastRunFor(exchange){
     return true;
   }).catch(function(){return false;});
 }
+// ---- Manipulatie-scores: Beneish M en Montier C (kandidaat-factoren, niet in totalScore) ----
+// Beneish M-score (Beneish 1999, "The Detection of Earnings Manipulation"): acht
+// jaar-op-jaar-ratio's die samen de kans op winstmanipulatie meten; M > -1.78 markeert
+// een waarschijnlijke manipulator. Montier C-score (Montier 2008): zes binaire vlaggen
+// van agressieve boekhouding, 0-6. Beide zijn hier gap-aware: elk onderdeel is null zolang
+// de onderliggende balans-/cashflowposten ontbreken, en de totaalscore bestaat pas als
+// ALLE onderdelen beslisbaar zijn - ontbrekende data is geen manipulatie en ook geen
+// clean bill (conventie van qualityScore; crible rekent precies zo).
+// De posten komen niet uit de reguliere bronnen (Eulerpool-metrics geeft ratio's, geen
+// balansposten) maar uit het sleutelloze SEC EDGAR-archief (data/sleutelloos-archief.json,
+// VS-fondamenten uit officiële XBRL-filings, twee fiscale jaren ruw) - voor Europese
+// aandelen blijven beide scores dus null, en is er de boolean beneishFlag van SecuritiesDB.
+// AGENTS.md regel 6: eerst als kandidaat toetsen via de accuratessemeting, dan pas overwegen
+// in totalScore. vandaar: alleen opgehaald, getoond en bewaard in de kerndata.
+var BENEISH_COEFF={dsri:0.920,gmi:0.528,aqi:0.404,sgi:0.892,depi:0.115,sgai:-0.172,tata:4.679,lvgi:-0.327};
+var BENEISH_INTERCEPT=-4.84;
+function jaarPost(j,veld){return (j&&j[veld]!=null&&!isNaN(j[veld]))?j[veld]:null;}
+function ratio(a,b){return (a!=null&&b!=null&&b!==0)?a/b:null;}
+function brutomarge(j){var o=jaarPost(j,'revenue'),c=jaarPost(j,'cogs');return (o!=null&&c!=null&&o!==0)?(o-c)/o:null;}
+function som2(a,b){return (a!=null&&b!=null)?a+b:null;}
+function schuldPlusCL(j){return som2(jaarPost(j,'longTermDebt'),jaarPost(j,'liabilitiesCurrent'));}
+function beneishOnderdelen(j0,j1){
+  // j0 = laatste fiscale jaar, j1 = het jaar daarvoor
+  var hard0=ratio(som2(jaarPost(j0,'assetsCurrent'),jaarPost(j0,'ppeNet')),jaarPost(j0,'assets'));
+  var hard1=ratio(som2(jaarPost(j1,'assetsCurrent'),jaarPost(j1,'ppeNet')),jaarPost(j1,'assets'));
+  var dep0=ratio(jaarPost(j0,'da'),som2(jaarPost(j0,'da'),jaarPost(j0,'ppeNet')));
+  var dep1=ratio(jaarPost(j1,'da'),som2(jaarPost(j1,'da'),jaarPost(j1,'ppeNet')));
+  var bm0=brutomarge(j0),bm1=brutomarge(j1);
+  return {
+    dsri:ratio(ratio(jaarPost(j0,'receivables'),jaarPost(j0,'revenue')),ratio(jaarPost(j1,'receivables'),jaarPost(j1,'revenue'))),
+    gmi:(bm0!=null&&bm1!=null)?(bm1/bm0):null,
+    aqi:(hard0!=null&&hard1!=null)?((1-hard0)/(1-hard1)):null,
+    sgi:ratio(jaarPost(j0,'revenue'),jaarPost(j1,'revenue')),
+    depi:ratio(dep1,dep0),
+    sgai:ratio(ratio(jaarPost(j0,'sga'),jaarPost(j0,'revenue')),ratio(jaarPost(j1,'sga'),jaarPost(j1,'revenue'))),
+    tata:ratio((function(){var ni=jaarPost(j0,'netIncome'),ocf=jaarPost(j0,'ocf');return (ni!=null&&ocf!=null)?(ni-ocf):null;})(),jaarPost(j0,'assets')),
+    lvgi:ratio(ratio(schuldPlusCL(j0),jaarPost(j0,'assets')),ratio(schuldPlusCL(j1),jaarPost(j1,'assets')))
+  };
+}
+function beneishMScore(d){
+  var j=(d&&d.edgarJaren)||[];
+  if(j.length<2)return null;
+  var o=beneishOnderdelen(j[0],j[1]);
+  for(var k in BENEISH_COEFF){if(o[k]==null||isNaN(o[k]))return null;}
+  var m=BENEISH_INTERCEPT;
+  for(var k2 in BENEISH_COEFF){m+=BENEISH_COEFF[k2]*o[k2];}
+  return +m.toFixed(2);
+}
+// Montier C-score: zes vlaggen van agressieve boekhouding. Elke vlag vergelijkt met het
+// jaar daarvoor en is null zodra een invoer ontbreekt; C bestaat pas als alle zes
+// beslisbaar zijn. De afschrijvingsvlag meet da/ppe: bruto PPE is niet gestandaardiseerd
+// in EDGAR, dus de ratio op netto PPE is de eerlijke meetbare variant (zelfde richting).
+function montierCScore(d){
+  var j=(d&&d.edgarJaren)||[];
+  if(j.length<2)return null;
+  var j0=j[0],j1=j[1];
+  function stijg(metric0,metric1){return (metric0!=null&&metric1!=null)?(metric0>metric1?1:0):null;}
+  function daal(metric0,metric1){return (metric0!=null&&metric1!=null)?(metric0<metric1?1:0):null;}
+  function niMinOcf(jx){var ni=jaarPost(jx,'netIncome'),ocf=jaarPost(jx,'ocf');return (ni!=null&&ocf!=null)?(ni-ocf):null;}
+  // overige vlottende activa: alles wat stroom noch voorraad noch debiteuren is
+  function oca(jx){
+    var ca=jaarPost(jx,'assetsCurrent'),cash=jaarPost(jx,'cash'),rec=jaarPost(jx,'receivables'),inv=jaarPost(jx,'inventory');
+    if(ca==null||cash==null||rec==null||inv==null)return null;
+    return ca-cash-rec-inv;
+  }
+  var vlag=[
+    stijg(niMinOcf(j0),niMinOcf(j1)),                                        // winst en cashflow groeien uit elkaar
+    stijg(ratio(jaarPost(j0,'receivables'),jaarPost(j0,'revenue')),ratio(jaarPost(j1,'receivables'),jaarPost(j1,'revenue'))),   // dagen debiteuren stijgen
+    stijg(ratio(jaarPost(j0,'inventory'),jaarPost(j0,'cogs')),ratio(jaarPost(j1,'inventory'),jaarPost(j1,'cogs'))),               // dagen voorraad stijgen
+    stijg(ratio(oca(j0),jaarPost(j0,'revenue')),ratio(oca(j1),jaarPost(j1,'revenue'))),                                           // overige vlottende activa stijgen
+    daal(ratio(jaarPost(j0,'da'),jaarPost(j0,'ppeNet')),ratio(jaarPost(j1,'da'),jaarPost(j1,'ppeNet'))),                          // afschrijvingstarief daalt
+    (function(){var a0=jaarPost(j0,'assets'),a1=jaarPost(j1,'assets');if(a0==null||a1==null)return null;return (a0/a1-1)>0.10?1:0;})() // activa-groei > 10%
+  ];
+  var som=0;
+  for(var i=0;i<vlag.length;i++){if(vlag[i]==null)return null;som+=vlag[i];}
+  return som;
+}
 function valueTrap(d){
   var r=[],lvl=0;
   var cheap=(d.pe!=null&&d.pe<15)||(d.peg!=null&&d.peg<1)||(d.pb!=null&&d.pb<1.5);
@@ -2702,6 +2806,9 @@ function valueTrap(d){
   if(d.altmanZ!=null&&d.altmanZ<1.81){lvl=2;r.push("Altman Z "+d.altmanZ+" \u2014 financi\u00eble distress-zone");}
   else if(d.altmanZ!=null&&d.altmanZ<2.99){lvl=Math.max(lvl,1);r.push("Altman Z "+d.altmanZ+" \u2014 grijze zone");}
   if(d.beneishFlag){lvl=2;r.push("Beneish M-score wijst op mogelijke winstmanipulatie");}
+  // de numerieke M- en C-score uit het EDGAR-archief: zelfde signaal, maar met het getal erbij
+  if(d.beneishM!=null&&d.beneishM>-1.78){lvl=2;r.push("Beneish M "+d.beneishM+" \u2014 boven de -1.78: waarschijnlijke winstmanipulatie");}
+  if(d.montierC!=null&&d.montierC>=5){lvl=Math.max(lvl,1);r.push("Montier C "+d.montierC+"/6 \u2014 agressieve boekhouding");}
   if(d.piotroski!=null&&d.piotroski<=3){lvl=Math.max(lvl,1);r.push("Piotroski "+d.piotroski+"/9 \u2014 zwakke financi\u00eble kracht");}
   if(lvl===0)r.push("pijlers bevestigen elkaar");
   return {level:lvl,reason:r.join(" \u00b7 ")};
@@ -2716,6 +2823,9 @@ var ALLE_ANALYSES=[];
 function $(id){return document.getElementById(id);}
 var wmEl=$('wm'),wvEl=$('wv'),wgEl=$('wg'),wqEl=$('wq');
 function fmt(v,s){return (v==null||isNaN(v))?"\u2014":(v+(s||""));}
+// CSV-escaping voor alle exports (screener en aanbevelingen): BOM + puntkomma voor
+// EU-Excel, velden met quote/puntkomma/newline tussen dubbele quotes met " als "".
+function csvEsc(v){if(v==null)return"";var s=String(v);return /[",;\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
 function scoreBadge(sc){
   if(sc==null)return '';
   return sc>=65?'<span class="badge strong">sterk</span>':sc>=45?'<span class="badge mid">matig</span>':'<span class="badge weak">zwak</span>';
@@ -3716,10 +3826,12 @@ function grafiekDonut(items){
 }
 
 // ---- Aanbevelingen: top-20 over alle horizonnen + mix-advies voor de portefeuille ----
-// Waarom vier profielen: de gewone screener rangschikt met \u00e9\u00e9n weging naar keuze, dus
+// Waarom vijf profielen: de gewone screener rangschikt met \u00e9\u00e9n weging naar keuze, dus
 // \u00e9\u00e9n factor kan de hele lijst bepalen. Voor een "beste over alle horizonnen"-lijst moet een
 // aandeel het bij de verschillende wegingen samen goed doen: momentum (kort),
-// waarde (lang), groei (kort) en kwaliteit (lang). De profielen zijn vast - bewuste keuze:
+// waarde (lang), groei (kort), kwaliteit (lang) \u00e9n de Magic Formula van Greenblatt
+// (winstrendement + kapitaalrendement, rangsom over de set). De vier weegprofielen zijn
+// vast - bewuste keuze:
 // ze meten de factor-randjes van de weegruimte in plaats van de smaak van de gebruiker,
 // en elke weging blijft herleidbaar tot de bestaande scoreketens. Er wordt NIET herrekend
 // met een eigen formule: totalScore() draait gewoon, alleen met de vier profiel-wegingen
@@ -3729,8 +3841,21 @@ var AANBEVELING_PROFIELEN=[
   {naam:"Mom.", horizon:"kort", wm:40,wv:20,wg:20,wq:20, uitleg:"momentum-profiel: korte horizon, alle vier de factoren mee maar momentum zwaar"},
   {naam:"Wrd.", horizon:"lang", wm:10,wv:50,wg:10,wq:30, uitleg:"waarde-profiel: lange horizon, waardering zwaar"},
   {naam:"Gr.",  horizon:"kort", wm:20,wv:0,wg:50,wq:30, uitleg:"groei-profiel: korte horizon, groei zwaar"},
-  {naam:"Kwal.",horizon:"lang", wm:10,wv:0,wg:30,wq:60, uitleg:"kwaliteitsprofiel: lange horizon, de bewezen standaardweging"}
+  {naam:"Kwal.",horizon:"lang", wm:10,wv:0,wg:30,wq:60, uitleg:"kwaliteitsprofiel: lange horizon, de bewezen standaardweging"},
+  {naam:"Greenblatt", speciaal:"greenblatt", uitleg:"Magic-Formula-profiel (Greenblatt 2005): rangsom van winstrendement (1/P/E, alleen P/E > 0) en kapitaalrendement (ROIC-WACC-spread uit SecuritiesDB, anders ROIC/ROE). Ranggewijs, zodat de schaalverschillen tussen ratio en spread niet mengen. Ontbreekt een van beide onderdelen, dan valt het profiel weg uit het gemiddelde - nooit invullen."}
 ];
+// Magic-Formula-profiel: geen weegregelaar-patroon maar een rangsom over de set zelf,
+// want winstrendement en kapitaalrendement zijn geen van beide een 0-100-factor-score.
+function greenblattScore(d,set){
+  var rijen=(set||[]).filter(function(x){return x&&x.symbol;});
+  if(rijen.length<4)return null;
+  var peRij=rijen.map(function(x){return (x.pe!=null&&x.pe>0)?1/x.pe:null;});
+  var kapRij=rijen.map(function(x){return (x.roicSpread!=null)?x.roicSpread:((x.roe!=null)?x.roe:null);});
+  var pe=pctRank((d.pe!=null&&d.pe>0)?1/d.pe:null,peRij);
+  var kap=pctRank((d.roicSpread!=null)?d.roicSpread:((d.roe!=null)?d.roe:null),kapRij);
+  if(pe==null||kap==null)return null;
+  return Math.round((pe+kap)/2);
+}
 
 // Score per profiel voor een hele set, met nette herstel van de UI-toestand.
 // De weegregelaars en de horizon-/modus-selects zijn de invoer van weights()/isLong()/
@@ -3750,10 +3875,19 @@ function scoreMetProfielen(rijen){
     // de profilering is het gewone stijgers-patroon de juiste meetlat
     if($('mode'))$('mode').value="stijgers";
     AANBEVELING_PROFIELEN.forEach(function(p,i){
+      if(p.speciaal)return; // rangsom-profiel, geen weegregelaar-patroon
       wmEl.value=p.wm;wvEl.value=p.wv;wgEl.value=p.wg;wqEl.value=p.wq;
       if($('horizon'))$('horizon').value=p.horizon;
       set.forEach(function(d){
         var s=totalScore(d);
+        profielen[i].scores[d.symbol]=(s==null||isNaN(s))?null:s;
+      });
+    });
+    // Greenblatt-profiel: rangen over de set, buiten de regelaar-swap om
+    AANBEVELING_PROFIELEN.forEach(function(p,i){
+      if(p.speciaal!=="greenblatt")return;
+      set.forEach(function(d){
+        var s=greenblattScore(d,set);
         profielen[i].scores[d.symbol]=(s==null||isNaN(s))?null:s;
       });
     });
@@ -3844,35 +3978,6 @@ function etfMatchtSector(etf,sector){
 }
 
 // ---- Echte dekkingsmeting: hoeveel procent van het fonds zit in de doelsector ----
-// Route: Finnhub /etf/holdings (gebruikt al in fetchEtfFinnhub) geeft per positie een
-// gewicht en vaak een sector-/industrie-classificatie. Is die er niet, dan valt de
-// positie terug op de eigen SECTOR-tabel (ticker -> sector) die al in de app zit.
-// Eerlijk over de beperking: de meting geldt alleen over de posities die Finnhub
-// openbaart (vaak de top ~50) - het aandeel van het fonds met bekende sector staat
-// er daarom altijd bij. Herhaal-metingen kosten geen extra call: sessie-cache.
-var FINNHUB_INDUSTRY_SECTOR={
-  "Technology":"Technologie","Technologie":"Technologie","Software":"Technologie","Semiconductors":"Technologie",
-  "Financial Services":"Financieel","Banks":"Financieel","Banking":"Financieel",
-  "Healthcare":"Gezondheidszorg","Health Care":"Gezondheidszorg","Pharmaceuticals":"Gezondheidszorg","Biotechnology":"Gezondheidszorg",
-  "Energy":"Energie","Oil & Gas":"Energie",
-  "Consumer Cyclical":"Consument","Consumer Defensive":"Consument","Retail":"Consument","Consumer Goods":"Consument",
-  "Industrials":"Industrieel","Industrial":"Industrieel",
-  "Utilities":"Nuts",
-  "Communication Services":"Communicatie","Telecommunication":"Communicatie",
-  "Basic Materials":"Materialen","Materials":"Materialen",
-  "Real Estate":"Vastgoed"
-};
-function normaliseerSector(s){
-  if(!s)return null;
-  var k=String(s).trim();
-  var direct=FINNHUB_INDUSTRY_SECTOR[k];
-  if(direct)return direct;
-  var lk=k.toLowerCase();
-  for(var naam in FINNHUB_INDUSTRY_SECTOR){
-    if(naam.toLowerCase()===lk)return FINNHUB_INDUSTRY_SECTOR[naam];
-  }
-  return null;
-}
 var AANBEVELING_ETF_DEKKING={}; // fonds-symbool -> meetresultaat of {fout:true}
 function haalEtfSectorDekking(sym,doelSector){
   if(AANBEVELING_ETF_DEKKING[sym])return Promise.resolve(AANBEVELING_ETF_DEKKING[sym]);
@@ -3921,15 +4026,16 @@ function exportAanbevelingenCsv(){
     if(st)st.innerHTML="Niets te exporteren \u2014 open het tabblad of klik Herberekenen zodra er een screening is.";
     return;
   }
-  var head=["rang","symbool","isin","naam","markt","sector","land",
-    "profiel_momentum","profiel_waarde","profiel_groei","profiel_kwaliteit","robust","mix"];
-  function esc(v){if(v==null)return"";var s=String(v);return /[",;\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
+  var head=["rang","symbool","isin","naam","markt","sector","land"]
+    .concat(AANBEVELING_PROFIELEN.map(function(p){return "profiel_"+p.naam.toLowerCase();}))
+    .concat(["robust","mix"]);
   var rows=la.top.map(function(r,i){
     var d=r.d,code=(typeof isinOf==="function")?isinOf(d):null;
     var mb=aanbevelingMixBadge(d,la.mix);
     return [i+1,d.symbol,code,(d.name||(typeof NAAM.toon==="function"?NAAM.toon(d):d.symbol)),d.market,
-      (d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||""),(code?code.slice(0,2):""),
-      r.per[0],r.per[1],r.per[2],r.per[3],(r.gem!=null?Math.round(r.gem):""),mb.tekst].map(esc).join(";");
+      (d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||""),(code?code.slice(0,2):"")]
+      .concat(r.per)
+      .concat([(r.gem!=null?Math.round(r.gem):""),mb.tekst]).map(csvEsc).join(";");
   });
   var csv="\ufeff"+head.join(";")+"\n"+rows.join("\n"); // BOM voor Excel, puntkomma voor EU-locale
   var blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
@@ -4045,7 +4151,7 @@ function renderAanbevelingen(){
   // ---- tabel ----
   var kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
     AANBEVELING_PROFIELEN.map(function(p){return '<th title="'+p.uitleg+'">'+p.naam+'<span class="q">?</span></th>';}).join("")+
-    '<th title="Gemiddelde van de profielscores waarvoor data beschikbaar is - een aandeel moet het op alle profielen goed doen om hier hoog te staan. Minimaal twee profielen met data.">Robuust<span class="q">?</span></th>'+
+    '<th title="Gemiddelde van de profielscores waarvoor data beschikbaar is - een aandeel moet het op alle profielen goed doen om hier hoog te staan. Minimaal twee profielen met data, anders valt het aandeel weg.">Robuust<span class="q">?</span></th>'+
     '<th class="l" title="Wat deze kandidaat voor de spreiding van je portefeuille betekent: vult hij een dun bezette sector of een nieuw land aan, of stapel je juist op wat je al hebt?">Mix<span class="q">?</span></th></tr>';
   var body=top.map(function(r,i){
     var d=r.d, badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
@@ -4226,7 +4332,16 @@ function render(){
         var txt=VELD.ingeprijsd.tekst(d);
         return '<td class="num '+cls+'"'+(tip?' title="'+tip.replace(/"/g,"&quot;")+'" style="cursor:help"':'')+'>'+txt+'</td>';
       })()+
-      '<td>'+trap+'</td>'+
+      '<td>'+trap+
+        (d.beneishM!=null||d.montierC!=null
+          ?'<span style="display:block;font-size:9.5px;color:'+(d.beneishM!=null&&d.beneishM>-1.78?'var(--red)':'var(--muted)')+';cursor:help" '+
+            'title="Beneish M-score (1999): acht jaar-op-jaar-ratio\'s die winstmanipulatie meten; boven -1.78 = waarschijnlijke manipulator. Montier C-score (2008): zes vlaggen van agressieve boekhouding (0-6). Beide berekend uit twee fiscale jaren ruwe balans-/cashflowposten uit het sleutelloze SEC EDGAR-archief (VS); bij Europese aandelen ontbreken ze. Kandidaat-factoren buiten de weging, getoetst via de accuratessemeting.">'+
+            (d.beneishM!=null?'M '+d.beneishM+(d.beneishM>-1.78?' \u26a0':''):'')+
+            (d.beneishM!=null&&d.montierC!=null?' \u00b7 ':'')+
+            (d.montierC!=null?'C '+d.montierC+'/6'+(d.montierC>=5?' \u26a0':''):'')+
+            '</span>'
+          :"")+
+      '</td>'+
       opgehaaldCel(d._opgehaald,true)+
       scoreCel(d._s,badge,dekkingBadge(d._dek))+
     '</tr>';
@@ -4575,7 +4690,7 @@ function dataCachePut(sym,d){
 // alleen de velden bewaren die nodig zijn om de tabel opnieuw te tonen,
 // anders loop je bij grote screenings tegen de opslaglimiet van de browser aan
 var RUN_FIELDS=['symbol','name','isin','market','sector','price','chg','mom1m','dd','pe','peg','pb',
-  'revG','epsG','roe','margin','de','piotroski','altmanZ','altmanZone','beneishFlag','roicSpread',
+  'revG','epsG','roe','margin','de','piotroski','altmanZ','altmanZone','beneishFlag','beneishM','montierC','roicSpread',
   'peVsHist','aaqs','roce','profitContinuity','expectedReturn','upside','fairValue','fairLow','fairHigh',
   'impliedGrowth','upsideSource','vol','ter','aum','holdings','top10','yield','trackingIndex',
   'isLeveraged','isInverse','_mcap','_src'];
@@ -5444,6 +5559,9 @@ function runQueue(symbols,callsPer,fetchFn,label){
     return metVerrassing.then(function(){ return all; });
   }).then(function(all){
     if(!all)return;
+    // sleutelloos archief: EDGAR-jaren (Beneish/Montier) en naam/sector-verification
+    // zolang de sockets draaiden - kost geen API-call, loopt op eigen data
+    return verrijkMetSleutelloos(all).then(function(all){
     ALLE_ANALYSES=all.slice();          // ongefilterd, voor momentopnamen
     var passed=all.filter(passesFilters);
     SCORESET=passed.slice();
@@ -5516,6 +5634,7 @@ function runQueue(symbols,callsPer,fetchFn,label){
       saveLastRun('stocks',data,params);                          // meest recente, ongeacht universum
       if(params&&params.exchange) saveLastRun('stocks_'+params.exchange,data,params); // en per universum
     }
+    });   // einde verrijkMetSleutelloos
   }).catch(function(fout){
     // Vangnet voor de hele screeningsketen. Zonder dit breekt de keten stil af bij een
     // onverwachte fout en blijft de laatste voortgangsmelding staan: de tool lijkt dan
@@ -5545,14 +5664,13 @@ $('csv').onclick=function(){
   if(!CURRENT.length){setStatus($('status'),'Niets te exporteren \u2014 draai eerst een screening.',false);return;}
   buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT);
   var head=["symbool","isin","naam","markt","sector","koers","dag_pct","momentum_1m","daling_52w_pct","pe","peg","koers_boekwaarde","dividend_pct","omzetgroei_pct","winstgroei_pct","groei_tempo_pct_jaar","verdubbeling_winst_jaar","roe_pct","marge_pct","schuld_ev","score_momentum","score_waardering","score_groei","score_kwaliteit","potentieel_pct","valtrap","totaalscore"];
-  function esc(v){if(v==null)return"";var s=String(v);return /[",;\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
   var rows=CURRENT.map(function(d){
     var t=valueTrap(d);
     var gtW=VELD.groeiTempo.waarde(d);
     return [d.symbol,isinOf(d),d.name,d.market,d.sector,d.price,d.chg,d.mom1m,d.dd,d.pe,d.peg,d.pb,d.divYield,d.revG,d.epsG,(gtW?gtW.v:null),VELD.groeiTempo.verdubbeling(gtW),d.roe,d.margin,d.de,
       momentumScore(d),valuationScore(d),growthScore(d),qualityScore(d),
       (d.upside!=null?d.upside:(d.expectedReturn!=null?d.expectedReturn:null)),
-      (t.level===2?"val-trap":t.level===1?"let op":"consistent"),totalScore(d)].map(esc).join(";");
+      (t.level===2?"val-trap":t.level===1?"let op":"consistent"),totalScore(d)].map(csvEsc).join(";");
   });
   var csv="\ufeff"+head.join(";")+"\n"+rows.join("\n"); // BOM voor Excel, puntkomma voor EU-locale
   var blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
@@ -6167,6 +6285,64 @@ function renderEtf(){
     '</tr>';
   }).join("");
 }
+// ---- Sleutelloos statisch archief: SEC EDGAR + FinanceDatabase, gebakken door een nightly action ----
+// data/sleutelloos-archief.json wordt elke nacht gebakken door .github/workflows/archief.yml
+// (scripts/maal-archief.js): SEC EDGAR companyfacts (VS-fundamenten, publiek domein, geen
+// sleutel) levert twee fiscale jaren ruwe balans-/cashflowposten per VS-ticker - precies
+// de posten die Eulerpool-metrics niet geeft en waarvoor Beneish/Montier gebouwd zijn.
+// FinanceDatabase (MIT, ruwe CSV's op GitHub) levert naam/sector/land/ISIN per ticker.
+// Zelfde origin dus geen CORS-probleem, en bij een falende bakrononde blijft het vorige
+// bestand gewoon staan (last-good): een leeg of half bestand wordt nooit gepubliceerd.
+// Dit is een aanvulling op de reguliere bronnen, geen vervanging: de API-sockets blijven
+// de primaire route, het archief vult de posten aan die zij niet leveren.
+var SLEUTELLOOS_ARCHIEF=null, SLEUTELLOOS_GEHAALD=false;
+function laadSleutelloosArchief(){
+  if(SLEUTELLOOS_GEHAALD)return Promise.resolve(SLEUTELLOOS_ARCHIEF);
+  SLEUTELLOOS_GEHAALD=true;
+  SLEUTELLOOS_ARCHIEF=fetch('data/sleutelloos-archief.json').then(function(r){
+    if(!r.ok)return null;
+    return r.json();
+  }).catch(function(){return null;}).then(function(j){
+    SLEUTELLOOS_ARCHIEF=j;
+    return j;
+  });
+  return SLEUTELLOOS_ARCHIEF;
+}
+// verrijkt een set screeningsrijen met het archief: naam/sector/land waar de reguliere
+// bronnen niets gaven, en de ruwe EDGAR-jaren waaruit beneishMScore/montierCScore rekenen.
+// De afgeleide velden worden hier berekend en op de rij gezet, zodat opslag (RUN_FIELDS,
+// kerndata) en weergave overal op dezelfde getallen werken.
+function verrijkMetSleutelloos(rijen){
+  return laadSleutelloosArchief().then(function(a){
+    if(!a)(a={});
+    (rijen||[]).forEach(function(d){
+      if(!d||!d.symbol)return;
+      var rec=(a.fundamentals||{})[String(d.symbol).toUpperCase()]||null;
+      if(rec&&Array.isArray(rec.jaren)&&rec.jaren.length){
+        d.edgarJaren=rec.jaren;
+        var bm=beneishMScore(d);
+        if(bm!=null)d.beneishM=bm;
+        var mc=montierCScore(d);
+        if(mc!=null)d.montierC=mc;
+      }
+      var info=(a.equities||{})[String(d.symbol).toUpperCase()]||null;
+      if(!info){
+        var code=d.isin||((typeof isinOf==="function")?isinOf(d):null);
+        if(code)info=(a.equities||{})[String(code).toUpperCase()]||null;
+      }
+      if(info){
+        if(!d.name&&info.naam)d.name=info.naam;
+        if((!d.sector||d.sector==="Overig")&&info.sector){
+          // FinanceDatabase-sectornamen zijn Engels; de eigen taxonomie is Nederlands
+          d.sector=normaliseerSector(info.sector)||info.sector;
+        }
+        if(!d.isin&&info.isin)d.isin=info.isin;
+      }
+    });
+    return rijen;
+  });
+}
+
 // ---- Eulerpool ETF-profiel: dekt Europese UCITS-fondsen (die SecuritiesDB niet kent) ----
 // ticker -> ISIN. Vooraf gevuld met de grote UCITS-fondsen (uit Eulerpool-profielen),
 // zodat dubbele noteringen meteen herkend worden - ook vóór je een ETF hebt opgehaald.
@@ -9383,7 +9559,7 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
     ["winstverrassing","verrassing"],["verr.-consistentie","verrassingConsistentie"],
     ["ramingsbijstelling","bijstelling"],["raming-spreiding","ramingSpreiding"],
     ["aandelenuitgifte","uitgifte"],["volatiliteit","vol"],["volatiliteit-score","volScore"],["max. terugval","maxTerugval"],
-    ["compounder-profiel","comp"]
+    ["compounder-profiel","comp"],["Beneish M-score","beneishM"],["Montier C-score","montierC"]
   ];
   var kandUit=[];
   kandidaten.forEach(function(k){

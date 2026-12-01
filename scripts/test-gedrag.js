@@ -274,6 +274,77 @@ function main() {
     })());
   })();
 
+  // ---- Manipulatie-scores (Beneish M, Montier C), Greenblatt-profiel, sleutelloos archief ----
+  (function () {
+    console.log("\n[Manipulatie-scores, Greenblatt-profiel en het sleutelloze archief]");
+    var h4 = maakSandbox({ velden: { horizon: "kort", mode: "stijgers" }, fetch: maakFetch([]) });
+    var ctx4 = h4.ctx;
+    // twee fiscale jaren met bewust ronde getallen: handmatig nagerekende M = -2.38, C = 1
+    var j0 = { revenue: 1000, receivables: 100, cogs: 600, sga: 100, da: 40, ocf: 80,
+      netIncome: 90, assets: 2000, assetsCurrent: 800, liabilitiesCurrent: 400,
+      longTermDebt: 600, ppeNet: 1000, inventory: 150, cash: 200 };
+    var j1 = { revenue: 900, receivables: 90, cogs: 540, sga: 90, da: 45, ocf: 70,
+      netIncome: 80, assets: 1900, assetsCurrent: 750, liabilitiesCurrent: 380,
+      longTermDebt: 580, ppeNet: 950, inventory: 140, cash: 190 };
+    var vol = { symbol: "TEST", edgarJaren: [j0, j1] };
+    var bm = ctx4.beneishMScore(vol);
+    check("Beneish M over twee volledige jaren = de nage rekende -2.35", bm === -2.35, "kreeg " + bm);
+    check("Montier C over dezelfde jaren = 1 (alleen de afschrijvingsvlag)", ctx4.montierCScore(vol) === 1, "kreeg " + ctx4.montierCScore(vol));
+    var zonderDa = { symbol: "TEST2", edgarJaren: [Object.assign({}, j0, { da: null }), j1] };
+    check("ontbrekende post maakt M null, nooit een deelmodel", ctx4.beneishMScore(zonderDa) === null);
+    check("ontbrekende post maakt C null, geen gedeeltelijke vlaggensom", ctx4.montierCScore(zonderDa) === null);
+    check("minder dan twee jaren: geen score", ctx4.beneishMScore({ edgarJaren: [j0] }) === null && ctx4.montierCScore({}) === null);
+    var trap = ctx4.valueTrap({ pe: 10, beneishM: -1.5 });
+    check("valueTrap markeert numerieke M boven -1.78 als level 2", trap.level === 2 && trap.reason.indexOf("Beneish M -1.5") > -1, trap.reason);
+    var trap2 = ctx4.valueTrap({ pe: 10, beneishM: -2.9, montierC: 5 });
+    check("Montier C >= 5 krijgt minstens een waarschuwing", trap2.level >= 1 && trap2.reason.indexOf("Montier C 5/6") > -1, trap2.reason);
+
+    // Greenblatt-profiel: rangsom van winstrendement en kapitaalrendement
+    var set = [
+      { symbol: "A", pe: 10, roicSpread: 5 },
+      { symbol: "B", pe: 20, roicSpread: 3 },
+      { symbol: "C", pe: 15, roicSpread: 4 },
+      { symbol: "D", pe: 12, roicSpread: 6 },
+      { symbol: "E", pe: 8, roicSpread: 1 }
+    ];
+    var gs = ctx4.greenblattScore(set[0], set);
+    check("Greenblatt-profiel rangschikt binnen de set (0-100)", gs != null && gs >= 0 && gs <= 100, "kreeg " + gs);
+    check("goedkoopste + beste kapitaalrendement scoort hoogst",
+      ctx4.greenblattScore(set[3], set) > ctx4.greenblattScore(set[1], set),
+      "D=" + ctx4.greenblattScore(set[3], set) + " B=" + ctx4.greenblattScore(set[1], set));
+    check("P/E <= 0 valt weg uit het profiel (geen negatief winstrendement)", ctx4.greenblattScore({ symbol: "X", pe: 0, roicSpread: 5 }, set) === null);
+    check("te kleine set: geen rang", ctx4.greenblattScore(set[0], set.slice(0, 2)) === null);
+
+    // sleutelloos archief: merge van EDGAR-jaren en naam/sector, en nette 404
+    var archief = {
+      gegenereerd: "2026-12-02",
+      bronnen: ["SEC EDGAR companyfacts (publiek domein)", "FinanceDatabase (MIT)"],
+      rapport: { edgarOk: 1, fdBestanden: ["NYQ"], edgarMislukt: [] },
+      equities: { AAPL: { naam: "Apple Inc.", sector: "Technology", land: "US", isin: "US0378331005" } },
+      fundamentals: { AAPL: { cik: 320193, jaren: [j0, j1] } }
+    };
+    var h5 = maakSandbox({ velden: {}, fetch: function (url) {
+      if (String(url).indexOf("sleutelloos-archief.json") > -1)
+        return Promise.resolve({ ok: true, json: function () { return Promise.resolve(archief); } });
+      return Promise.resolve(harnas.resp(404, {}));
+    } });
+    reeks.push(h5.ctx.verrijkMetSleutelloos([
+      { symbol: "AAPL", pe: 10, sector: "Overig", name: null }
+    ]).then(function (rijen) {
+      check("archief-merge zet EDGAR-jaren en berekent beneishM/montierC",
+        rijen[0].edgarJaren.length === 2 && rijen[0].beneishM === -2.35 && rijen[0].montierC === 1,
+        "beneishM=" + rijen[0].beneishM + " montierC=" + rijen[0].montierC);
+      check("FinanceDatabase vult naam en sector aan (vertaald naar de eigen taxonomie)",
+        rijen[0].name === "Apple Inc." && rijen[0].sector === "Technologie",
+        "naam=" + rijen[0].name + " sector=" + rijen[0].sector);
+    }));
+    var h6 = maakSandbox({ velden: {}, fetch: function () { return Promise.resolve({ ok: false }); } });
+    reeks.push(h6.ctx.verrijkMetSleutelloos([{ symbol: "AAPL", pe: 10 }]).then(function (rijen) {
+      check("zonder archief (404) verloopt de screening onaangetast",
+        rijen[0].beneishM === undefined && rijen[0].edgarJaren === undefined);
+    }));
+  })();
+
   return Promise.all(reeks).then(function () {
     process.exit(teller.rapport("Gedragstest") ? 1 : 0);
   });
