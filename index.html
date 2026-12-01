@@ -788,6 +788,7 @@ details[open] > summary{margin-bottom:4px}
   <div class="tabs">
     <button class="tab active" data-tab="portfolio">Portefeuille</button>
     <button class="tab" data-tab="screener">Aandelen</button>
+    <button class="tab" data-tab="aanbevelingen">Aanbevelingen</button>
     <button class="tab" data-tab="etf">ETF's</button>
     <button class="tab" data-tab="nieuws">Nieuws</button>
     <button class="tab" data-tab="tracking">Tracking</button>
@@ -945,6 +946,29 @@ details[open] > summary{margin-bottom:4px}
 
   
   </div><!-- /tab-screener -->
+
+  <div class="tabpane" id="tab-aanbevelingen">
+    <div class="control-panel">
+      <div class="control-row compact">
+        <span class="inline-lbl" style="color:var(--ink);font-weight:600">Top 20 over alle horizonnen</span>
+        <span class="inline-lbl" id="aanbBron"></span>
+        <button class="btn-ghost" id="aanbVervers" title="Herrekent de aanbevelingen met de laatst opgehaalde screening en je huidige portefeuille">Herberekenen</button>
+      </div>
+    </div>
+    <div class="status" id="aanbStatus"></div>
+    <p class="sub" style="margin-top:10px">
+      De lijst rangschikt het laatst gescreende universum op <b>vier vaste profielen samen</b>:
+      momentum (kort, reactief), waarde (lang), groei (kort) en kwaliteit (lang).
+      Een aandeel moet het op <em>alle</em> profielen goed doen om bovenaan te staan
+      &mdash; &eacute;&eacute;n hete factor is niet genoeg, wat precies het verschil is met de gewone
+      screener waar &eacute;&eacute;n weging de boer bepaalt. Posities die je al hebt verdwijnen uit de
+      lijst; in plaats daarvan laat de mix-kolom zien welke kandidaat je portefeuille
+      <em>verbreedt</em> qua sector of land. Net als de screener is dit een
+      onderzoeksrangschikking op publieke cijfers, geen koopsignaal.
+    </p>
+    <div id="aanbMixWrap"></div>
+    <div id="aanbLijstWrap"></div>
+  </div><!-- /tab-aanbevelingen -->
 
   <div class="tabpane" id="tab-etf">
     
@@ -3690,6 +3714,199 @@ function grafiekDonut(items){
   return '<svg viewBox="0 0 140 140" style="width:130px;height:130px;flex:none" role="img" aria-label="Verdeling donutdiagram">'+arcs+'</svg>';
 }
 
+// ---- Aanbevelingen: top-20 over alle horizonnen + mix-advies voor de portefeuille ----
+// Waarom vier profielen: de gewone screener rangschikt met \u00e9\u00e9n weging naar keuze, dus
+// \u00e9\u00e9n factor kan de hele lijst bepalen. Voor een "beste over alle horizonnen"-lijst moet een
+// aandeel het bij de verschillende wegingen samen goed doen: momentum (kort),
+// waarde (lang), groei (kort) en kwaliteit (lang). De profielen zijn vast - bewuste keuze:
+// ze meten de factor-randjes van de weegruimte in plaats van de smaak van de gebruiker,
+// en elke weging blijft herleidbaar tot de bestaande scoreketens. Er wordt NIET herrekend
+// met een eigen formule: totalScore() draait gewoon, alleen met de vier profiel-wegingen
+// en de bijbehorende horizon, zodat wijzigingen aan de scoremethodiek hier meteen in
+// doorwerken en niets uit de pas kan lopen.
+var AANBEVELING_PROFIELEN=[
+  {naam:"Mom.", horizon:"kort", wm:40,wv:20,wg:20,wq:20, uitleg:"momentum-profiel: korte horizon, alle vier de factoren mee maar momentum zwaar"},
+  {naam:"Wrd.", horizon:"lang", wm:10,wv:50,wg:10,wq:30, uitleg:"waarde-profiel: lange horizon, waardering zwaar"},
+  {naam:"Gr.",  horizon:"kort", wm:20,wv:0,wg:50,wq:30, uitleg:"groei-profiel: korte horizon, groei zwaar"},
+  {naam:"Kwal.",horizon:"lang", wm:10,wv:0,wg:30,wq:60, uitleg:"kwaliteitsprofiel: lange horizon, de bewezen standaardweging"}
+];
+
+// Score per profiel voor een hele set, met nette herstel van de UI-toestand.
+// De weegregelaars en de horizon-/modus-selects zijn de invoer van weights()/isLong()/
+// currentMode(); ze worden synchroon gezet en in een finally-blok teruggezet, zodat de
+// gebruiker er niets van merkt en een tussentijdse fout de instellingen niet beschadigt.
+function scoreMetProfielen(rijen){
+  var set=(rijen||[]).filter(function(d){return d&&typeof d==="object";});
+  if(!set.length)return [];
+  var oud={wm:wmEl.value,wv:wvEl.value,wg:wgEl.value,wq:wqEl.value,
+    horizon:$('horizon')?$('horizon').value:"kort",
+    mode:$('mode')?$('mode').value:"stijgers"};
+  var profielen=AANBEVELING_PROFIELEN.map(function(p){return {naam:p.naam,scores:{}};});
+  try{
+    // percentielen altijd over het hele universum van de aanbeveling berekend
+    buildPeers(set);
+    // de herstelmodus heeft een vaste weging en negeert de profielregelaars; tijdens
+    // de profilering is het gewone stijgers-patroon de juiste meetlat
+    if($('mode'))$('mode').value="stijgers";
+    AANBEVELING_PROFIELEN.forEach(function(p,i){
+      wmEl.value=p.wm;wvEl.value=p.wv;wgEl.value=p.wg;wqEl.value=p.wq;
+      if($('horizon'))$('horizon').value=p.horizon;
+      set.forEach(function(d){
+        var s=totalScore(d);
+        profielen[i].scores[d.symbol]=(s==null||isNaN(s))?null:s;
+      });
+    });
+  }finally{
+    wmEl.value=oud.wm;wvEl.value=oud.wv;wgEl.value=oud.wg;wqEl.value=oud.wq;
+    if($('horizon'))$('horizon').value=oud.horizon;
+    if($('mode'))$('mode').value=oud.mode;
+    // peers herstellen naar de getoonde screener-set: scorefuncties elders in de app
+    // leunen op PEERS en mogen niet ongemerkt met het aanbevelings-universum rekenen
+    buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT);
+  }
+  return set.map(function(d){
+    var per=profielen.map(function(pr){return pr.scores[d.symbol];});
+    var telt=0,som=0;
+    per.forEach(function(s){if(s!=null){telt++;som+=s;}});
+    return {d:d,per:per,telt:telt,gem:telt?(som/telt):null};
+  }).filter(function(r){return r.telt>=2;})
+    .sort(function(a,b){return (b.gem||0)-(a.gem||0);});
+}
+
+// huidige sector-/landverdeling van de portefeuille op basis van positiewaarden
+function aanbevelingMixHuidig(){
+  var met=PORTFOLIO.filter(function(p){return positieWaarde(p)!=null&&p.qty;});
+  if(!met.length)return null;
+  var totaal=met.reduce(function(s,p){return s+positieWaarde(p);},0);
+  if(!(totaal>0))return null;
+  var sec={},land={};
+  met.forEach(function(p){
+    var w=positieWaarde(p)/totaal;
+    var s=(p._fresh&&p._fresh.sector)||"Onbekend";
+    sec[s]=(sec[s]||0)+w;
+    if(p.isin){var l=p.isin.slice(0,2);land[l]=(land[l]||0)+w;}
+  });
+  return {sec:sec,land:land,aantal:met.length};
+}
+
+function aanbevelingInBezit(d){
+  var code=(typeof isinOf==="function")?isinOf(d):null;
+  return PORTFOLIO.some(function(p){
+    if(p.symbol&&d.symbol&&String(p.symbol).toUpperCase()===String(d.symbol).toUpperCase())return true;
+    if(code&&p.isin&&p.isin===code)return true;
+    return false;
+  });
+}
+
+// mix-badge: wat doet deze kandidaat voor de spreiding van de portefeuille?
+// onder de 8% sectoraandeel geldt als een gat dat de kandidaat vult (zelfde drempelgevoel
+// als de spreidingsanalyse: daar wordt pas bij >25% \u00e9\u00e9n positie en >45% \u00e9\u00e9n sector een
+// concentratierisico gemeld - 8% is de omgekeerde kant: bijna afwezig)
+function aanbevelingMixBadge(d,mix){
+  var sec=(d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||"Onbekend");
+  var code=(typeof isinOf==="function")?isinOf(d):null;
+  var land=code?code.slice(0,2):null;
+  if(!mix)return {klasse:"",tekst:"portefeuille leeg \u2014 geen mixberekening mogelijk"};
+  var secNu=mix.sec[sec]||0, landNu=land?(mix.land[land]||0):null;
+  var vultSec=secNu<0.08, vultLand=(landNu!=null&&landNu<0.08);
+  if(vultSec&&vultLand)return {klasse:"ok",tekst:"verbreedt: "+sec+" + "+land} ;
+  if(vultSec)return {klasse:"ok",tekst:"vult sector aan: "+sec};
+  if(vultLand)return {klasse:"ok",tekst:"vult land aan: "+land};
+  return {klasse:"",tekst:"al "+Math.round(secNu*100)+"% in "+sec};
+}
+
+function renderAanbevelingen(){
+  var st=$('aanbStatus');
+  if(!st)return;
+  var bron=(typeof ALLE_ANALYSES!=="undefined"&&ALLE_ANALYSES.length)?ALLE_ANALYSES:CURRENT;
+  if(!bron||!bron.length){
+    st.innerHTML="Nog geen screening om uit te raden \u2014 draai eerst een screening in het Aandelen-tabblad.";
+    $('aanbBron').textContent="";
+    $('aanbMixWrap').innerHTML="";
+    $('aanbLijstWrap').innerHTML="";
+    return;
+  }
+  st.innerHTML="Aanbevelingen herrekend \u2014 profielscores via de bestaande scoreketens.";
+  $('aanbBron').textContent=bron.length+" effecten in de laatst opgehaalde screening";
+  var mix=aanbevelingMixHuidig();
+  var alle=scoreMetProfielen(bron);
+  var vrij=alle.filter(function(r){return !aanbevelingInBezit(r.d);});
+  var top=vrij.slice(0,20);
+  if(!top.length){
+    $('aanbMixWrap').innerHTML="";
+    $('aanbLijstWrap').innerHTML='<div class="empty">De hele screening zit al in je portefeuille \u2014 niets aan te vullen.</div>';
+    return;
+  }
+
+  // ---- mix-paneel: verdeling van de top-20 naast de huidige portefeuille ----
+  (function(){
+    var el=$('aanbMixWrap'); if(!el)return;
+    var secTeller={};
+    top.forEach(function(r){
+      var s=(r.d.sector||(typeof SECTOR!=="undefined"&&SECTOR[r.d.symbol])||"Onbekend");
+      secTeller[s]=(secTeller[s]||0)+1;
+    });
+    var topItems=Object.keys(secTeller).sort(function(a,b){return secTeller[b]-secTeller[a];})
+      .map(function(s){return {label:s,pct:secTeller[s]/top.length*100};});
+    var topDonut=grafiekDonut(topItems);
+    var topLegenda=topItems.map(function(it,i){
+      return '<div style="display:flex;align-items:center;gap:6px;font-size:11.5px">'+
+        '<span style="width:9px;height:9px;border-radius:2px;background:'+GRAFIEK_KLEUREN[i%GRAFIEK_KLEUREN.length]+';flex:none"></span>'+
+        '<span style="flex:1">'+String(it.label).replace(/</g,"&lt;")+'</span>'+
+        '<span class="muted-tekst">'+Math.round(it.pct)+'%</span></div>';
+    }).join("");
+    var pfHtml="";
+    if(mix){
+      var pfItems=Object.keys(mix.sec).sort(function(a,b){return mix.sec[b]-mix.sec[a];})
+        .map(function(s){return {label:s,pct:mix.sec[s]*100};});
+      var pfDonut=grafiekDonut(pfItems);
+      var pfLegenda=pfItems.map(function(it,i){
+        return '<div style="display:flex;align-items:center;gap:6px;font-size:11.5px">'+
+          '<span style="width:9px;height:9px;border-radius:2px;background:'+GRAFIEK_KLEUREN[i%GRAFIEK_KLEUREN.length]+';flex:none"></span>'+
+          '<span style="flex:1">'+String(it.label).replace(/</g,"&lt;")+'</span>'+
+          '<span class="muted-tekst">'+Math.round(it.pct)+'%</span></div>';
+      }).join("");
+      // gaten: sectoren die de top-20 aanbiedt maar de portefeuille nauwelijks heeft
+      var gaten=topItems.filter(function(it){return (mix.sec[it.label]||0)<0.08;})
+        .map(function(it){return it.label;});
+      pfHtml='<div style="flex:1;min-width:220px"><b style="font-size:13px">Huidige portefeuille</b>'+
+        '<div style="display:flex;gap:12px;align-items:center;margin-top:6px">'+
+        (pfDonut||'<div class="muted-klein">geen koersen om gewichten te berekenen</div>')+'<div style="flex:1">'+(pfDonut?pfLegenda:"")+'</div></div></div>';
+      if(gaten.length)pfHtml+='<div class="muted-klein" style="flex-basis:100%;margin-top:6px">Nog dun bezet en dus interessant om te vullen: '+
+        gaten.map(function(g){return '<b style="color:var(--ink)">'+g.replace(/</g,"&lt;")+'</b>';}).join(" \u00b7 ")+'.</div>';
+    }
+    el.innerHTML='<div class="snap" style="display:flex;flex-wrap:wrap;gap:22px">'+
+      '<div style="flex:1;min-width:220px"><b style="font-size:13px">Top-20 sectoren</b>'+
+      '<div style="display:flex;gap:12px;align-items:center;margin-top:6px">'+
+      topDonut+'<div style="flex:1">'+topLegenda+'</div></div></div>'+
+      pfHtml+
+      '</div>';
+  })();
+
+  // ---- tabel ----
+  var kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
+    AANBEVELING_PROFIELEN.map(function(p){return '<th title="'+p.uitleg+'">'+p.naam+'<span class="q">?</span></th>';}).join("")+
+    '<th title="Gemiddelde van de profielscores waarvoor data beschikbaar is - een aandeel moet het op alle profielen goed doen om hier hoog te staan. Minimaal twee profielen met data.">Robuust<span class="q">?</span></th>'+
+    '<th class="l" title="Wat deze kandidaat voor de spreiding van je portefeuille betekent: vult hij een dun bezette sector of een nieuw land aan, of stapel je juist op wat je al hebt?">Mix<span class="q">?</span></th></tr>';
+  var body=top.map(function(r,i){
+    var d=r.d, badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
+    var mb=aanbevelingMixBadge(d,mix);
+    var profiel=r.per.map(function(s){return '<td class="num">'+(s==null?"\u2014":s)+'</td>';}).join("");
+    return '<tr><td class="num">'+(i+1)+'</td>'+
+      '<td class="l"><span class="tk">'+NAAM.toon(d,22)+'</span><span class="mkt '+d.market+'">'+d.market+'</span></td>'+
+      '<td class="l" style="color:var(--muted);font-size:12px">'+(d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||"\u2014")+'</td>'+
+      profiel+
+      '<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+
+      '<td class="l">'+(mb.klasse?'<span class="trap '+mb.klasse+'" style="cursor:help" title="Sectoraandeel in je portefeuille is nu minder dan 8% \u2014 deze kandidaat verbreedt.">'+mb.tekst+'</span>':'<span class="muted-klein">'+mb.tekst+'</span>')+'</td>'+
+      '</tr>';
+  }).join("");
+  $('aanbLijstWrap').innerHTML='<div class="scrollhint">\u2194 veeg horizontaal voor alle kolommen</div>'+
+    '<div class="panel-card tabel-scroll"><table><thead>'+kop+'</thead><tbody>'+body+'</tbody></table></div>'+
+    '<div class="muted-klein" style="margin-top:6px">Posities die je al bezit zijn weggelaten'+
+    (vrij.length<alle.length?' ('+(alle.length-vrij.length)+' van '+alle.length+' gescreende effecten al in bezit)':'')+
+    '. Profielscores lopen via dezelfde scoreketens (incl. volatiliteits- en val-trap-korting) als de screener; "Robuust" is het gemiddelde profielscore. Let op: bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.</div>';
+}
+
 // ---- Sorteerbare tabellen: één module voor screener, ETF en portefeuille ----
 // Elke tabel geeft een extractor (data-k -> sorteerwaarde) en een herlaadfunctie.
 // Zo reageren alle tabbladen identiek op klikken/tikken op de kolomnamen.
@@ -5163,6 +5380,7 @@ function runQueue(symbols,callsPer,fetchFn,label){
 }
 
 $('run').onclick=run;
+if($('aanbVervers'))$('aanbVervers').onclick=function(){renderAanbevelingen();};
 $('csv').onclick=function(){
   if(!CURRENT.length){setStatus($('status'),'Niets te exporteren \u2014 draai eerst een screening.',false);return;}
   buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT);
@@ -9346,6 +9564,7 @@ document.querySelectorAll('.tab').forEach(function(t){
     if(pane)pane.classList.add('active');
     if(t.dataset.tab==='nieuws'&&typeof renderNwKiezer==="function")renderNwKiezer();
     if(t.dataset.tab==='tracking'&&typeof renderSnapList==="function")renderSnapList();
+    if(t.dataset.tab==='aanbevelingen'&&typeof renderAanbevelingen==="function")renderAanbevelingen();
   });
 });
 

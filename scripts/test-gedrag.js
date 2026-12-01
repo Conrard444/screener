@@ -172,6 +172,49 @@ function main() {
     check("tweede run levert nog steeds aandelen", /Klaar/.test(r.tekst), r.tekst.slice(0, 200));
   }));
 
+  // ---- Aanbevelingen-tabblad: top-20 over alle horizonnen + mix-advies (synchroon) ----
+  (function () {
+    console.log("\n[Aanbevelingen: profielscores, regelaar-herstel, al-in-bezit-filter, mix-paneel]");
+    var h = maakSandbox({ velden: { horizon: "kort", mode: "stijgers", wm: "10", wv: "0", wg: "30", wq: "60" }, fetch: maakFetch([]) });
+    var ctx = h.ctx;
+    function aandeel(symbol, sector, market, extra) {
+      return Object.assign({ symbol: symbol, sector: sector, market: market, price: 100, chg: 1, mom1m: 5,
+        pe: 20, peg: 1.2, pb: 4, roe: 20, margin: 15, de: 0.3, revG: 8, epsG: 10 }, extra || {});
+    }
+    ctx.CURRENT = [
+      aandeel("AAA", "Technologie", "US"), aandeel("BBB", "Financieel", "US"), aandeel("CCC", "Gezondheidszorg", "US"),
+      aandeel("DDD", "Technologie", "US", { roicSpread: 5, piotroski: 7, aaqs: 7 }),
+      aandeel("EEE", "Energie", "US"), aandeel("FFF", "Consument", "US"), aandeel("GGG", "Industrieel", "US"), aandeel("HHH", "Nuts", "US")
+    ];
+    ctx.ALLE_ANALYSES = ctx.CURRENT;
+
+    // lege portefeuille: alle kandidaten tonen, geen mix-gewichten
+    ctx.renderAanbevelingen();
+    var lijst = ctx.$("aanbLijstWrap").innerHTML;
+    check("tabel rendert met panel-card", lijst.indexOf("panel-card") > -1, lijst.slice(0, 120));
+    check("alle 8 kandidaten staan in de tabel", (lijst.match(/<tr>/g) || []).length >= 8, "gevonden: " + (lijst.match(/<tr>/g) || []).length);
+    check("mix-paneel toont sectordonut van de top-20", ctx.$("aanbMixWrap").innerHTML.indexOf("Top-20 sectoren") > -1);
+    check("lege portefeuille: geen portefeuille-donut", ctx.$("aanbMixWrap").innerHTML.indexOf("Huidige portefeuille") === -1);
+    check("weging/horizon/modus zijn na afloop hersteld",
+      ctx.$("wm").value === "10" && ctx.$("wv").value === "0" && ctx.$("wg").value === "30" && ctx.$("wq").value === "60" &&
+      ctx.$("horizon").value === "kort" && ctx.$("mode").value === "stijgers");
+
+    // positie al in bezit: weggefilterd, portefeuille-donut verschijnt, mix-badges geven advies
+    ctx.PORTFOLIO.push({ symbol: "AAA", qty: 10, buyPrice: 50, isin: "US0123456789", _fresh: { sector: "Technologie", price: 120 } });
+    ctx.renderAanbevelingen();
+    lijst = ctx.$("aanbLijstWrap").innerHTML;
+    check("positie in bezit is weggefilterd", lijst.indexOf(">AAA<") === -1, "AAA staat nog in de lijst");
+    check("melding over weggefilterde posities", lijst.indexOf("al in bezit") > -1);
+    check("portefeuille-donut rendert bij gevulde portefeuille", ctx.$("aanbMixWrap").innerHTML.indexOf("Huidige portefeuille") > -1);
+    check("mix-badges geven aanvullingsadvies", ctx.$("aanbLijstWrap").innerHTML.indexOf("vult") > -1 || ctx.$("aanbMixWrap").innerHTML.indexOf("interessant om te vullen") > -1);
+
+    // geen data: nette melding en gewiste weergave
+    ctx.CURRENT = []; ctx.ALLE_ANALYSES = [];
+    ctx.renderAanbevelingen();
+    check("melding zonder screening", ctx.$("aanbStatus").innerHTML.indexOf("Nog geen screening") > -1);
+    check("lijst gewist zonder screening", ctx.$("aanbLijstWrap").innerHTML === "");
+  })();
+
   return Promise.all(reeks).then(function () {
     process.exit(teller.rapport("Gedragstest") ? 1 : 0);
   });
