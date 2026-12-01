@@ -1880,6 +1880,8 @@ var KERNVELDEN=[
   // winstgevendheid en kwaliteit
   'roe','roce','margin','piotroski','altmanZ','roicSpread','aaqs',
   'profitContinuity','beneishFlag','beneishM','montierC',
+  // kortetermijn-signalen uit de eigen koersreeks (kandidaat-factoren)
+  'mom121','patroon','patroonNaam','bollZ',
   // groei
   'revG','epsG',
   // koers en momentum
@@ -4278,7 +4280,18 @@ function render(){
       '<td class="num"'+(d.priceDerived?' title="Afgeleid uit marktwaarde \u00f7 aantal aandelen (Eulerpool levert geen koersfeed). Slotkoers van de laatste update, in '+(d.currency||"lokale valuta")+'." style="cursor:help"':'')+'>'+
         fmt(d.price)+(d.priceDerived?'<span style="font-size:8px;color:var(--muted)">*</span>':'')+'</td>'+
       '<td class="num '+cls(d.chg)+'">'+signed(d.chg)+'</td>'+
-      '<td class="num '+cls(d.mom1m)+'">'+signed(d.mom1m)+'</td>'+
+      '<td class="num '+cls(d.mom1m)+'">'+signed(d.mom1m)+
+        (d.mom121!=null||d.patroon!=null||d.bollZ!=null
+          ?'<span style="display:block;font-size:9.5px;color:var(--muted)" '+
+            'title="Kortetermijn-signalen uit de eigen koersreeks (geen extra API-calls). 12-1 momentum (Jegadeesh & Titman 1993): rendement over \u00f9 12 maanden met de laatste 30 dagen overgeslagen. Patroon-score: candlestick-patronen op de laatste bars (50 = geen patroon, bullish engulfing/hammer +25, bearish engulfing -25). Bollinger z: slotkoers t.o.v. het 20-daagse gemiddelde in 2σ-eenheden (\u00b11 = op de band). Kandidaat-factoren buiten de weging, getoetst via de accuratessemeting.">'+
+            (d.mom121!=null?'12\u22121 '+(d.mom121>0?"+":"")+d.mom121+'%':'')+
+            ((d.mom121!=null&&d.patroonNaam)?' \u00b7 ':'')+
+            (d.patroonNaam?d.patroonNaam:'')+
+            ((d.bollZ!=null&&(d.mom121!=null||d.patroonNaam))?' \u00b7 ':'')+
+            (d.bollZ!=null?'z '+d.bollZ:'')+
+            '</span>'
+          :"")+
+      '</td>'+
       (function(){
         var v=d.dd!=null?signed(d.dd):'\u2014';
         var lbl='';
@@ -4691,7 +4704,7 @@ function dataCachePut(sym,d){
 // anders loop je bij grote screenings tegen de opslaglimiet van de browser aan
 var RUN_FIELDS=['symbol','name','isin','market','sector','price','chg','mom1m','dd','pe','peg','pb',
   'revG','epsG','roe','margin','de','piotroski','altmanZ','altmanZone','beneishFlag','beneishM','montierC','roicSpread',
-  'peVsHist','aaqs','roce','profitContinuity','expectedReturn','upside','fairValue','fairLow','fairHigh',
+  'peVsHist','aaqs','roce','profitContinuity','expectedReturn','upside','fairValue','fairLow','fairHigh','mom121','patroon','patroonNaam','bollZ',
   'impliedGrowth','upsideSource','vol','ter','aum','holdings','top10','yield','trackingIndex',
   'isLeveraged','isInverse','_mcap','_src'];
 function slimRun(data){
@@ -6325,6 +6338,19 @@ function verrijkMetSleutelloos(rijen){
         var mc=montierCScore(d);
         if(mc!=null)d.montierC=mc;
       }
+      // Stooq-koersbars (VS): dezelfde signaalfuncties als bij de Eulerpool-reeks,
+      // dus patroon/Bollinger/momentum uit \u00e9\u00e9n implementatie. Alleen vullen wat de
+      // reguliere bron niet al leverde - de archiefversie is per nacht vers.
+      var ps=(a.prijssignalen||{})[String(d.symbol).toUpperCase()]||null;
+      if(ps){
+        if(d.mom121==null&&ps.mom121!=null)d.mom121=ps.mom121;
+        if(ps.bars&&ps.bars.length){
+          var reeks=ps.bars.map(function(b){return {t:b[0],o:b[1],h:b[2],l:b[3],c:b[4],v:b[5]};})
+            .filter(function(b){return b.c!=null&&!isNaN(b.c);});
+          var sig=reeksSignalen(reeks);
+          Object.keys(sig).forEach(function(sv){ if(d[sv]==null)d[sv]=sig[sv]; });
+        }
+      }
       var info=(a.equities||{})[String(d.symbol).toUpperCase()]||null;
       if(!info){
         var code=d.isin||((typeof isinOf==="function")?isinOf(d):null);
@@ -6558,6 +6584,81 @@ function enrichEulerMetrics(isin,token){
 // ---- Eulerpool charting: dagelijkse koersen, waarmee momentum echt berekend wordt ----
 // Eén call geeft een reeks slotkoersen; daaruit halen we de huidige koers, de dagverandering,
 // het momentum over ~1 maand en de daling vanaf de top van de afgelopen 52 weken.
+// ---- Kortetermijn-signalen uit de eigen koersreeks: 12-1 momentum, patronen, Bollinger ----
+// Alle drie berekend uit de OHLCV-reeks die toch al opgehaald wordt (Eulerpool charting voor
+// EU, de koersbars uit het sleutelloze archief voor VS) - nul extra API-calls. Kandidaat-
+// factoren buiten de weging (AGENTS.md regel 6): opgehaald, getoond, bewaard in de kerndata
+// en getoetst door de accuratessemeting voordat ze ooit kunnen meewegen.
+
+// 12-1 momentum (Jegadeesh & Titman 1993): rendement over ~12 maanden met de laatste ~30
+// dagen overgeslagen, zodat de 1-maandsomkering de momentummeting niet vervuilt. De basis is
+// de laatste slotkoers op of vóór (laatste datum - 335 dagen); reikt de historie niet ver
+// genoeg terug: null, nooit extrapoleren (crible's momentum.py hanteert exact deze regel).
+function mom121Score(reeks){
+  if(!reeks||reeks.length<40)return null;
+  var laatste=reeks[reeks.length-1];
+  if(!laatste||!laatste.t||laatste.c==null)return null;
+  var basisDatum=new Date(laatste.t).getTime()-335*86400000;
+  var basis=null;
+  for(var i=reeks.length-1;i>=0;i--){
+    if(!reeks[i].t)continue;
+    if(new Date(reeks[i].t).getTime()<=basisDatum){basis=reeks[i].c;break;}
+  }
+  if(basis==null||!(basis>0))return null;
+  return +(((laatste.c-basis)/basis)*100).toFixed(1);
+}
+
+// Candlestick-patronen op de laatste bars, geport van technicalindicators (MIT):
+// bullish/bearish engulfing (2 bars) en een hammer-variant (kleine body bovenin de candle met
+// een lange onderste schaduw na een daling). Onderzoek naar patronen is gemengd - vandaar
+// kandidaat-factoren met score 50 neutraal, +/-25 per patroon, en de patroonnaam erbij
+// zodat de meting per patroon te herleiden is. Ontbrekende OHLC in een bar: null.
+function patroonScore(reeks){
+  var n=reeks?reeks.length:0;
+  if(n<2)return null;
+  var b0=reeks[n-1],b1=reeks[n-2];
+  if([b0,b1].some(function(b){return !b||b.o==null||b.h==null||b.l==null||b.c==null;}))return null;
+  var body=function(b){return Math.abs(b.c-b.o);};
+  var bereik=function(b){return b.h-b.l;};
+  var namen=[],score=50;
+  if(b1.c<b1.o&&b0.c>b0.o&&b0.c>b1.o&&b0.o<b1.c){score+=25;namen.push("bullish engulfing");}
+  if(b1.c>b1.o&&b0.c<b0.o&&b0.c<b1.o&&b0.o>b1.c){score-=25;namen.push("bearish engulfing");}
+  if(b1.c<b1.o&&b0.c<b0.o&&bereik(b0)>0&&body(b0)<=bereik(b0)*0.35&&(Math.min(b0.o,b0.c)-b0.l)>=bereik(b0)*0.5){score+=25;namen.push("hammer");}
+  return {score:clampScore(score),naam:namen.length?namen.join(" + "):null};
+}
+
+// Bollinger-positie: z-score van de slotkoers t.o.v. het 20-daagse gemiddelde, in eenheden
+// van 2x de standaarddeviatie. z > 1 = boven de bovenband (overrekocht), z < -1 = onder de
+// onderband (oververkocht) - zelfde omkeerhypothese als RSI, maar volledig uit eigen koersen.
+function bollZ(reeks){
+  var n=reeks?reeks.length:0;
+  if(n<20)return null;
+  var venster=[];
+  for(var i=n-20;i<n;i++){
+    var c=reeks[i]&&reeks[i].c;
+    if(c==null||isNaN(c))return null;
+    venster.push(c);
+  }
+  var gem=venster.reduce(function(s,v){return s+v;},0)/20;
+  var variantie=venster.reduce(function(s,v){return s+(v-gem)*(v-gem);},0)/20;
+  var sd=Math.sqrt(variantie);
+  if(!(sd>0))return null;
+  return +(((venster[19]-gem)/(2*sd)).toFixed(2));
+}
+
+// signalen uit een reeks in \u00e9\u00e9n keer: teruggekeerd object wordt veld voor veld op de rij gezet
+function reeksSignalen(reeks){
+  var uit={};
+  if(!reeks||!reeks.length)return uit;
+  var m=mom121Score(reeks);
+  if(m!=null)uit.mom121=m;
+  var p=patroonScore(reeks);
+  if(p){uit.patroon=p.score;if(p.naam)uit.patroonNaam=p.naam;}
+  var z=bollZ(reeks);
+  if(z!=null)uit.bollZ=z;
+  return uit;
+}
+
 function fetchOhlcvEuler(isin,token,dagen){
   dagen=dagen||400;
   var tot=new Date();
@@ -6572,6 +6673,10 @@ function fetchOhlcvEuler(isin,token,dagen){
       var reeks=rijen.map(function(r){
         return {
           t: r.date||r.time||r.t||r.timestamp||null,
+          o: (r.open!=null?+r.open:(r.o!=null?+r.o:null)),
+          h: (r.high!=null?+r.high:(r.h!=null?+r.h:null)),
+          l: (r.low!=null?+r.low:(r.l!=null?+r.l:null)),
+          v: (r.volume!=null?+r.volume:(r.v!=null?+r.v:null)),
           c: (r.close!=null?+r.close:(r.c!=null?+r.c:null))
         };
       }).filter(function(r){return r.c!=null&&!isNaN(r.c);});
@@ -6619,7 +6724,8 @@ function fetchOhlcvEuler(isin,token,dagen){
 
       return {price:+laatste.toFixed(2), chg:chg, mom1m:mom1m, dd:dd,
               vol:vol, maxTerugval:maxTerugval,
-              punten:reeks.length, hoogste:+top.toFixed(2)};
+              punten:reeks.length, hoogste:+top.toFixed(2),
+              sig:reeksSignalen(reeks)};
     }).catch(function(){return null;});
 }
 
@@ -6696,6 +6802,7 @@ function enrichEulerpool(symbol,token){
         if(k){ d.price=k.price; d.chg=k.chg; d.mom1m=k.mom1m; d.dd=k.dd;
                if(k.vol!=null)d.vol=k.vol;
                if(k.maxTerugval!=null)d.maxTerugval=k.maxTerugval;
+               if(k.sig){Object.keys(k.sig).forEach(function(sv){d[sv]=k.sig[sv];});}
                d.priceDerived=false; d._momSource="koershistorie ("+k.punten+" dagen)"; }
         return d;
       }).catch(function(){return d;});
@@ -9559,7 +9666,8 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
     ["winstverrassing","verrassing"],["verr.-consistentie","verrassingConsistentie"],
     ["ramingsbijstelling","bijstelling"],["raming-spreiding","ramingSpreiding"],
     ["aandelenuitgifte","uitgifte"],["volatiliteit","vol"],["volatiliteit-score","volScore"],["max. terugval","maxTerugval"],
-    ["compounder-profiel","comp"],["Beneish M-score","beneishM"],["Montier C-score","montierC"]
+    ["compounder-profiel","comp"],["Beneish M-score","beneishM"],["Montier C-score","montierC"],
+    ["12-1 momentum","mom121"],["patroon-score","patroon"],["Bollinger z","bollZ"]
   ];
   var kandUit=[];
   kandidaten.forEach(function(k){

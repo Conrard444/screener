@@ -307,6 +307,36 @@ function main() {
       { symbol: "D", pe: 12, roicSpread: 6 },
       { symbol: "E", pe: 8, roicSpread: 1 }
     ];
+
+    // ---- kortetermijn-signalen uit de eigen koersreeks ----
+    var reeks121 = [];
+    for (var ri = 0; ri < 100; ri++) {
+      reeks121.push({ t: new Date(Date.now() - (99 - ri) * 4 * 86400000).toISOString().slice(0, 10),
+        o: 100 + ri - 1, h: 100 + ri + 1, l: 100 + ri - 2, c: 100 + ri, v: 1000 });
+    }
+    var m121 = ctx4.mom121Score(reeks121);
+    check("12-1 momentum: basis op de laatste slotkoers v\u00f3r dag -335 (nage rekend 73.0)",
+      m121 === 73, "kreeg " + m121);
+    check("12-1 momentum: te korte historie = null, nooit extrapoleren",
+      ctx4.mom121Score(reeks121.slice(-80)) === null);
+    var engulreeks = reeks121.slice(0, 60).concat([
+      { t: "2026-12-01", o: 110, h: 112, l: 99, c: 100, v: 100 },
+      { t: "2026-12-02", o: 99, h: 112, l: 98, c: 111, v: 100 }
+    ]);
+    var pat = ctx4.patroonScore(engulreeks);
+    check("patroon-score: bullish engulfing = 75 met patroonnaam",
+      pat.score === 75 && pat.naam === "bullish engulfing", JSON.stringify(pat));
+    check("patroon-score: zonder OHLC-velden null, geen deel-patroon",
+      ctx4.patroonScore([{ t: "2026-12-01", c: 10 }, { t: "6-12-02", c: 11 }]) === null);
+    var bollreeks = [];
+    for (var bi = 0; bi < 19; bi++) bollreeks.push({ t: "2026-11-" + ("" + (1 + bi)).slice(-2), c: 100 });
+    bollreeks.push({ t: "2026-12-02", c: 110 });
+    check("Bollinger z: slot boven de 2σ-band geeft nage rekende z = 2.18",
+      ctx4.bollZ(bollreeks) === 2.18, "kreeg " + ctx4.bollZ(bollreeks));
+    check("Bollinger z: vlakke reeks (σ = 0) = null", ctx4.bollZ(bollreeks.slice(0, 19).concat([{ t: "2026-12-01", c: 100 }])) === null);
+    check("reeksSignalen laat patronen weg bij reeksen zonder OHLC maar houdt Bollinger",
+      (function () { var s = ctx4.reeksSignalen(reeks121.slice(0, 20).map(function (r) { return { t: r.t, c: r.c }; }));
+        return s.patroon === undefined && s.bollZ != null; })());
     var gs = ctx4.greenblattScore(set[0], set);
     check("Greenblatt-profiel rangschikt binnen de set (0-100)", gs != null && gs >= 0 && gs <= 100, "kreeg " + gs);
     check("goedkoopste + beste kapitaalrendement scoort hoogst",
@@ -315,13 +345,22 @@ function main() {
     check("P/E <= 0 valt weg uit het profiel (geen negatief winstrendement)", ctx4.greenblattScore({ symbol: "X", pe: 0, roicSpread: 5 }, set) === null);
     check("te kleine set: geen rang", ctx4.greenblattScore(set[0], set.slice(0, 2)) === null);
 
-    // sleutelloos archief: merge van EDGAR-jaren en naam/sector, en nette 404
+    // sleutelloos archief: merge van EDGAR-jaren, naam/sector en Stooq-prijssignalen
     var archief = {
       gegenereerd: "2026-12-02",
-      bronnen: ["SEC EDGAR companyfacts (publiek domein)", "FinanceDatabase (MIT)"],
-      rapport: { edgarOk: 1, fdBestanden: ["NYQ"], edgarMislukt: [] },
+      bronnen: ["SEC EDGAR companyfacts (publiek domein)", "FinanceDatabase (MIT)", "Stooq dagelijkse koersen (keyless)"],
+      rapport: { edgarOk: 1, fdBestanden: ["NYQ"], edgarMislukt: [], stooqOk: 1 },
       equities: { AAPL: { naam: "Apple Inc.", sector: "Technology", land: "US", isin: "US0378331005" } },
-      fundamentals: { AAPL: { cik: 320193, jaren: [j0, j1] } }
+      fundamentals: { AAPL: { cik: 320193, jaren: [j0, j1] } },
+      prijssignalen: { AAPL: (function () {
+        var bars = [];
+        for (var b = 39; b >= 0; b--) {
+          var d = new Date(Date.now() - b * 86400000).toISOString().slice(0, 10);
+          var slot = 100 + (39 - b);
+          bars.push([d, slot - 1, slot + 1, slot - 2, slot, 1000]);
+        }
+        return { mom121: 71.6, bars: bars };
+      })() }
     };
     var h5 = maakSandbox({ velden: {}, fetch: function (url) {
       if (String(url).indexOf("sleutelloos-archief.json") > -1)
@@ -337,6 +376,9 @@ function main() {
       check("FinanceDatabase vult naam en sector aan (vertaald naar de eigen taxonomie)",
         rijen[0].name === "Apple Inc." && rijen[0].sector === "Technologie",
         "naam=" + rijen[0].name + " sector=" + rijen[0].sector);
+      check("Stooq-bars vullen 12-1 momentum, patroon en Bollinger via dezelfde functies",
+        rijen[0].mom121 === 71.6 && rijen[0].patroon != null && rijen[0].bollZ != null,
+        "mom121=" + rijen[0].mom121 + " patroon=" + rijen[0].patroon + " bollZ=" + rijen[0].bollZ);
     }));
     var h6 = maakSandbox({ velden: {}, fetch: function () { return Promise.resolve({ ok: false }); } });
     reeks.push(h6.ctx.verrijkMetSleutelloos([{ symbol: "AAPL", pe: 10 }]).then(function (rijen) {
