@@ -618,6 +618,12 @@ var KOERSCACHE={
   th.l,td.l{text-align:left}
   tbody tr{transition:background 0.15s ease}
   tbody tr:hover{background:var(--panel-2)}
+  /* Kolomkoppen blijven zichtbaar zodra een tabel lang genoeg is om door te scrollen.
+     Sticky werkt binnen het scroll-container van de panel-card; korte tabellen merken er niets van. */
+  .panel-card thead th{position:sticky;top:0;z-index:3;background:var(--panel);box-shadow:0 1px 0 var(--line)}
+  /* Lange tabellen (screener, ETF, portefeuille) scrollen in een vast venster, zodat de
+     kop en de rest van de pagina in beeld blijven. */
+  .tabel-scroll{max-height:74vh;overflow:auto}
   .tk{font-family:'IBM Plex Mono';font-weight:600;font-size:14px}
   .nm{color:var(--muted);font-size:10px;display:block;margin-top:1px;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mkt{display:inline-block;font-size:9.5px;padding:2px 6px;border-radius:4px;font-family:'IBM Plex Mono';letter-spacing:.05em;margin-left:6px;vertical-align:middle}
@@ -889,9 +895,10 @@ details[open] > summary{margin-bottom:4px}
   <div class="status" id="status"></div>
 
   <div id="holdingsNote"></div>
+  <div id="scoreVerdelingWrap"></div>
   <div id="dailyDiffWrap"></div>
   <div class="scrollhint">&#8596; veeg horizontaal om alle kolommen te zien</div>
-  <div class="panel-card">
+  <div class="panel-card tabel-scroll">
     <table>
       <thead>
         <tr>
@@ -996,9 +1003,10 @@ details[open] > summary{margin-bottom:4px}
     </div>
 
     <div class="status" id="etfStatus"></div>
+    <div id="etfScoreVerdelingWrap"></div>
     <div id="indexWrap"></div>
 
-    <div class="panel-card">
+    <div class="panel-card tabel-scroll">
       <table>
         <thead>
           <tr>
@@ -1411,24 +1419,6 @@ details[open] > summary{margin-bottom:4px}
 //   16. Firebase-cloud-sync: inloggen, centrale cloud-lezer (loadCloud), instellingen- en sleutelopslag  [Firebase cloud-sync]
 //       daarin: Cloud-sync kern [Cloud-sync kern: \u00e9\u00e9n schrijver, \u00e9\u00e9n lezer, wachtrij + herpoging] \u2014 alle cloud-schrijfacties gaan uitsluitend via cloudSchrijf(): geserialiseerd, met herpoging en zichtbare foutmelding. De portefeuille-opslag is \u00e9\u00e9n atomaire schrijfactie (portfoliosJson met timestamp); de lezer lost conflicten op \u00e9\u00e9n timestamp-regel op en migreert de oude portfolios-structuur.
 <script>
-const DEMO=[
-  {symbol:"NVDA", name:"NVIDIA Corp.",     market:"US",sector:"Technologie",roe:91.9,margin:55.0,de:0.41,dd:-5.2,price:128.7,chg:5.4,mom1m:18.9,pe:54.8,peg:1.1,pb:46.1,revG:78.0,epsG:88.0},
-  {symbol:"GOOGL",name:"Alphabet Inc.",    market:"US",sector:"Communicatie",roe:32.1,margin:28.6,de:0.10,dd:-8.1,price:178.9,chg:2.1,mom1m:8.4, pe:24.6,peg:1.3,pb:7.1, revG:13.4,epsG:31.0},
-  {symbol:"MSFT", name:"Microsoft Corp.",  market:"US",sector:"Technologie",roe:35.6,margin:35.4,de:0.31,dd:-12.3,price:441.2,chg:0.9,mom1m:4.1, pe:36.4,peg:2.1,pb:12.9,revG:15.2,epsG:20.0},
-  {symbol:"AAPL", name:"Apple Inc.",       market:"US",sector:"Technologie",roe:115.1,margin:27.2,de:0.80,dd:-3.4,price:212.4,chg:1.8,mom1m:6.2, pe:32.1,peg:2.6,pb:48.2,revG:4.9, epsG:7.1},
-  {symbol:"ASML.AS",name:"ASML Holding",   market:"EU",sector:"Technologie",roe:47.8,margin:26.8,de:0.30,dd:-18.5,price:642.0,chg:3.2,mom1m:11.0,pe:38.2,peg:1.6,pb:18.4,revG:9.8, epsG:14.5},
-  {symbol:"SAP.DE",name:"SAP SE",          market:"EU",sector:"Technologie",roe:13.2,margin:17.0,de:0.25,dd:-10.2,price:218.5,chg:1.1,mom1m:5.7, pe:44.0,peg:2.4,pb:5.9, revG:8.1, epsG:18.2},
-  {symbol:"INTC", name:"Intel Corp.",      market:"US",sector:"Technologie",roe:-3.3,margin:-9.2,de:0.46,dd:-45.8,price:31.2, chg:2.4,mom1m:7.8, pe:11.2,peg:0.8,pb:1.2, revG:-8.4,epsG:-22.0},
-  {symbol:"BAYN.DE",name:"Bayer AG",       market:"EU",sector:"Gezondheidszorg",roe:-8.1,margin:-6.5,de:1.10,dd:-52.3,price:27.8, chg:1.1,mom1m:6.1, pe:9.4, peg:0.7,pb:0.9, revG:-1.2,epsG:-15.0},
-  {symbol:"MC.PA",name:"LVMH",             market:"EU",sector:"Consument",roe:18.4,margin:16.2,de:0.55,dd:-28.4,price:610.3,chg:-0.6,mom1m:-2.1,pe:21.3,peg:2.9,pb:5.2, revG:2.1, epsG:-1.4},
-  {symbol:"NESN.SW",name:"Nestle SA",      market:"EU",sector:"Consument",roe:30.5,margin:11.6,de:1.30,dd:-15.7,price:83.7, chg:0.3,mom1m:1.2, pe:18.9,peg:3.5,pb:6.0, revG:1.8, epsG:3.0},
-  // Testgevallen voor verbeterde scoremethodiek
-  {symbol:"TEST1", name:"Test P/E=0",        market:"US",sector:"Technologie",roe:5.0,margin:5.0,de:0.5,dd:-10.0,price:10.0,chg:1.0,mom1m:2.0, pe:0,peg:0.5,pb:1.0, revG:5.0, epsG:0},
-  {symbol:"TEST2", name:"Test P/E negatief", market:"US",sector:"Technologie",roe:-2.0,margin:-5.0,de:1.0,dd:-20.0,price:5.0, chg:-1.0,mom1m:-3.0, pe:-5,peg:0.3,pb:0.8, revG:10.0, epsG:-15.0},
-  {symbol:"TEST3", name:"Test Groei zonder winst", market:"US",sector:"Technologie",roe:5.0,margin:2.0,de:0.3,dd:-5.0,price:20.0,chg:3.0,mom1m:5.0, pe:8.0,peg:0.4,pb:1.5, revG:40.0, epsG:-12.0},
-  {symbol:"TEST4", name:"Test Winstgroei -15%", market:"US",sector:"Technologie",roe:10.0,margin:10.0,de:0.4,dd:-8.0,price:30.0,chg:1.5,mom1m:3.0, pe:12.0,peg:0.8,pb:2.0, revG:25.0, epsG:-15.0},
-  {symbol:"TEST5", name:"Test Winstgroei -5%",  market:"US",sector:"Technologie",roe:12.0,margin:8.0,de:0.35,dd:-5.0,price:25.0,chg:2.0,mom1m:4.0, pe:10.0,peg:0.7,pb:1.8, revG:15.0, epsG:-5.0},
-];
 
 // --- Absolute normalisatie (fallback wanneer er te weinig peers zijn) ---
 function norm(v,lo,hi,invert){
@@ -2697,7 +2687,7 @@ var CURRENT=[],SCORESET=null,sortKey="score",sortDir=-1;
 // Die filters bepalen wat je wilt zíen, niet wat een geldige meting is: een aandeel met
 // P/E 50 is juist waardevol voor de accuratesse-meting, want het verbreedt het scorebereik.
 var ALLE_ANALYSES=[];
-var DEMO_ACTIVE=false; // true zolang de tabel voorbeelddata toont
+
 function $(id){return document.getElementById(id);}
 var wmEl=$('wm'),wvEl=$('wv'),wgEl=$('wg'),wqEl=$('wq');
 function fmt(v,s){return (v==null||isNaN(v))?"\u2014":(v+(s||""));}
@@ -3607,6 +3597,99 @@ document.addEventListener('click',function(){
 });
 
 
+// ---- Grafiek-helpers: scoreverdeling en donut als inline SVG (geen externe bibliotheken) ----
+// Waarom inline SVG: de app is een statisch bestand zonder build-step en zonder
+// dependencies. De hex-waarden hieronder zijn de CSS-variabelen uit :root, zodat de
+// grafieken de huisstijl volgen. Alle helpers geven een SVG-string terug en zijn
+// puur functies van hun invoer - geen globale toestand.
+var GRAFIEK_KLEUREN=["#5aa9e6","#d4a843","#46c08a","#e0635f","#9a7ff0","#f09a5a","#5ad4c0","#a9b4c2"];
+
+// Histogram van scores 0-100 in tien bakken van 10 punten, met mediaan en gemiddelde.
+// Minder dan 3 scores zegt niets over een verdeling - dan is een cijfer eerlijker dan een grafiek.
+function grafiekHistogram(scores){
+  var s=(scores||[]).filter(function(v){return v!=null&&isFinite(v);});
+  if(s.length<3)return "";
+  var bins=[0,0,0,0,0,0,0,0,0,0];
+  s.forEach(function(v){bins[Math.min(9,Math.max(0,Math.floor(v/10)))]++;});
+  var maxB=Math.max.apply(null,bins),W=300,H=96;
+  var balken=bins.map(function(n,i){
+    var h=maxB?Math.round(n/maxB*(H-28)):0;
+    var x=i*(W/10)+1.5,bw=W/10-3,y=H-18-h;
+    var kleur=i<3?"#e0635f":(i<7?"#d4a843":"#46c08a");
+    return n
+      ?'<rect x="'+x+'" y="'+y+'" width="'+bw+'" height="'+Math.max(h,1)+'" rx="2" fill="'+kleur+'"><title>'+i*10+'-'+(i*10+9)+' punten: '+n+'</title></rect>'+
+       '<text x="'+(x+bw/2)+'" y="'+(y-3)+'" font-size="8" fill="#8a97a6" text-anchor="middle">'+n+'</text>'
+      :'<rect x="'+x+'" y="'+(H-19)+'" width="'+bw+'" height="1" fill="#2a323d"/>';
+  }).join("");
+  var sorted=s.slice().sort(function(a,b){return a-b;});
+  var med=sorted[Math.floor((sorted.length-1)/2)];
+  var gem=s.reduce(function(t,v){return t+v;},0)/s.length;
+  function lijn(v,kleur){
+    var x=Math.max(3,Math.min(W-3,v/100*W));
+    return '<line x1="'+x+'" y1="10" x2="'+x+'" y2="'+(H-18)+'" stroke="'+kleur+'" stroke-dasharray="3 3" stroke-width="1.2"/>'+
+      '<text x="'+x+'" y="8" font-size="8" fill="'+kleur+'" text-anchor="middle" font-weight="600">'+Math.round(v)+'</text>';
+  }
+  return '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block" role="img" aria-label="Histogram van de scores">'+
+    balken+
+    '<line x1="0" y1="'+(H-17)+'" x2="'+W+'" y2="'+(H-17)+'" stroke="#2a323d"/>'+
+    [0,25,50,75,100].map(function(t){return '<text x="'+(t/100*W)+'" y="'+(H-6)+'" font-size="8" fill="#8a97a6" text-anchor="middle">'+t+'</text>';}).join("")+
+    lijn(med,"#e8eef5")+lijn(gem,"#5aa9e6")+
+    '</svg>';
+}
+
+// Scoreverdeling + factorgemiddelden voor een set rijen (screener of ETF's).
+// Toont in één oogopslag of de screening onderscheid maakt (brede verdeling) of dat de
+// filters/weging alles op een hoop drukken (smalle piek), en welke pijler dat doet.
+function renderScoreVerdeling(wrapId,rijen){
+  var el=$(wrapId); if(!el)return;
+  var s=(rijen||[]).map(function(d){return (d&&d._s!=null&&isFinite(d._s))?d._s:null;}).filter(function(v){return v!=null;});
+  if(s.length<3){el.innerHTML="";return;}
+  var hist=grafiekHistogram(s);
+  var sorted=s.slice().sort(function(a,b){return a-b;});
+  var med=sorted[Math.floor((sorted.length-1)/2)];
+  var gem=s.reduce(function(t,v){return t+v;},0)/s.length;
+  var factoren=[];
+  var r0=rijen[0]||{};
+  if(r0._m!=null||r0._v!=null||r0._g!=null||r0._q!=null){
+    [["Momentum","_m","#5aa9e6"],["Waardering","_v","#d4a843"],["Groei","_g","#46c08a"],["Kwaliteit","_q","#9a7ff0"]].forEach(function(f){
+      var vs=rijen.map(function(d){return d[f[1]];}).filter(function(v){return v!=null&&isFinite(v);});
+      if(vs.length){
+        var gemF=vs.reduce(function(t,v){return t+v;},0)/vs.length;
+        factoren.push('<div class="factor-bar"><span class="fn">'+f[0]+'</span><span class="ft"><i style="left:0;width:'+Math.max(0,Math.min(100,gemF))+'%;background:'+f[2]+'"></i></span><span class="fv">'+Math.round(gemF)+'</span></div>');
+      }
+    });
+  }
+  el.innerHTML='<div class="snap" style="display:flex;flex-wrap:wrap;gap:22px">'+
+    '<div style="flex:2;min-width:260px">'+
+      '<b style="font-size:13px">Scoreverdeling</b> '+
+      '<span class="muted-klein" style="margin-left:8px">'+s.length+' gescoord \u00b7 mediaan <b style="color:var(--ink)">'+Math.round(med)+'</b> \u00b7 gemiddeld <b style="color:var(--ink)">'+gem.toFixed(1)+'</b></span>'+
+      hist+
+      '<div class="muted-klein">Balken: aantal effecten per bak van 10 punten \u00b7 witte stippellijn = mediaan, blauwe = gemiddelde. Een brede verdeling betekent dat de screening onderscheid maakt; een smalle piek betekent dat filters of weging alles op \u00e9\u00e9n hoop drukken.</div>'+
+    '</div>'+
+    (factoren.length
+      ?'<div style="flex:1;min-width:180px"><b style="font-size:13px">Factorgemiddelden</b>'+
+        factoren.join("")+
+        '<div class="muted-klein">Gemiddelde factorscore over de getoonde set: laat direct zien welke pijler de set omhoog of omlaag trekt.</div></div>'
+      :"")+
+    '</div>';
+}
+
+// Donut van een verdeling: items = [{label,pct}] oplopend gesorteerd naar gewicht.
+// Voor sectoren/landen in de portefeuille: laat zien waar het geld werkelijk zit,
+// beter leesbaar dan een rij percentages.
+function grafiekDonut(items){
+  var tot=(items||[]).reduce(function(t,it){return t+(it.pct||0);},0);
+  if(tot<=0||items.length<2)return "";
+  var R=48,C=2*Math.PI*R,pos=0;
+  var arcs=items.map(function(it,i){
+    var len=(it.pct||0)/tot*C;
+    var seg=(i<items.length-1&&len>2)?Math.max(0,len-1):len;
+    var el='<circle r="'+R+'" cx="70" cy="70" fill="none" stroke="'+GRAFIEK_KLEUREN[i%GRAFIEK_KLEUREN.length]+'" stroke-width="20" stroke-dasharray="'+seg+' '+(C-seg)+'" stroke-dashoffset="'+(-pos)+'" transform="rotate(-90 70 70)"><title>'+String(it.label).replace(/</g,"&lt;")+': '+(it.pct||0).toFixed(0)+'%</title></circle>';
+    pos+=len; return el;
+  }).join("");
+  return '<svg viewBox="0 0 140 140" style="width:130px;height:130px;flex:none" role="img" aria-label="Verdeling donutdiagram">'+arcs+'</svg>';
+}
+
 // ---- Sorteerbare tabellen: één module voor screener, ETF en portefeuille ----
 // Elke tabel geeft een extractor (data-k -> sorteerwaarde) en een herlaadfunctie.
 // Zo reageren alle tabbladen identiek op klikken/tikken op de kolomnamen.
@@ -3686,6 +3769,7 @@ function render(){
   var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",revG:"revG",epsG:"epsG",upside:"upside",_opgehaald:"_opgehaald",tempo:"_tempo",qual:"_q",trap:"_trap",score:"_s",altmanZ:"altmanZ",piotroski:"piotroski",divYield:"divYield",mcap:"_mcap"};
   var k=km[sortKey]||"_s";
   rows.sort(function(a,b){var x=a[k],y=b[k];if(typeof x==="string")return sortDir*x.localeCompare(y);if(x==null)x=-Infinity;if(y==null)y=-Infinity;return sortDir*(x-y);});
+  renderScoreVerdeling('scoreVerdelingWrap',rows);
   $('tbody').innerHTML=rows.map(function(d){
     var badge=scoreBadge(d._s);
     var trap=d._trap===2?trapBadge("danger","val-trap",d._trapR):d._trap===1?trapBadge("warn","let op",d._trapR):trapBadge("ok","consistent",d._trapR);
@@ -4795,7 +4879,7 @@ function run(){
   var st=$('status');
   if(!key && !(multiEnabled()&&(MULTI_KEYS.finnhub||MULTI_KEYS.eulerpool||MULTI_KEYS.eodhd||MULTI_KEYS.fmp))){
     setStatus(st,'Geen databron beschikbaar \u2014 vul minstens \u00e9\u00e9n sleutel in bij <b>Instellingen</b>.',true);
-    CURRENT=[];DEMO_ACTIVE=false;render();return;
+    CURRENT=[];render();return;
   }
   var needKey=(typeof universeNeedsKey==="function")?universeNeedsKey():null;
   if(needKey){ setStatus(st,'\u26a0\ufe0f '+needKey,true); return; }
@@ -5079,7 +5163,6 @@ function runQueue(symbols,callsPer,fetchFn,label){
 }
 
 $('run').onclick=run;
-if($('demo'))$('demo').onclick=function(){DEMO_ACTIVE=true;CURRENT=DEMO;render();};
 $('csv').onclick=function(){
   if(!CURRENT.length){setStatus($('status'),'Niets te exporteren \u2014 draai eerst een screening.',false);return;}
   buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT);
@@ -5318,7 +5401,7 @@ LS.get('eulerMetrics').then(function(r){
   if(r&&r.value==="1"){EULER_METRICS=true;var e=$('eulerMetrics');if(e)e.checked=true;}
 }).catch(function(){});
 LS.get('eulerFund').then(function(r){
-  if(r&&r.value==="0"){EULER_FUNDAMENTALS=false;var e=$('eulerFundamentals');if(e)e.checked=false;}
+  if(r&&r.value==="0"){EULER_FUNDAMENTALS=false;}
 }).catch(function(){});
 if($('saveAllKeys'))$('saveAllKeys').onclick=saveAllKeys;
 if($('testKeys'))$('testKeys').onclick=testAllKeys;
@@ -5408,24 +5491,6 @@ function indexGroupOf(sym){
   return null;
 }
 
-var ETF_DEMO=[
-  {symbol:"VOO",  name:"Vanguard S&P 500",        aum:520, ter:0.03, holdings:503,  top10:35.2, yield:1.3, chg:0.4, return5Y:12.5, return3Y:9.8, inceptionDate:"2010-09-07", vol:15.2, sharpe:1.2},
-  {symbol:"VTI",  name:"Vanguard Total Stock Mkt", aum:410, ter:0.03, holdings:3700, top10:26.1, yield:1.3, chg:0.5, return5Y:11.8, return3Y:8.5, inceptionDate:"2001-05-24", vol:16.1, sharpe:1.1},
-  {symbol:"SPY",  name:"SPDR S&P 500",             aum:560, ter:0.09, holdings:503,  top10:35.2, yield:1.2, chg:0.4, return5Y:12.2, return3Y:9.5, inceptionDate:"1993-01-22", vol:15.0, sharpe:1.3},
-  {symbol:"QQQ",  name:"Invesco Nasdaq 100",       aum:300, ter:0.20, holdings:101,  top10:51.4, yield:0.5, chg:0.9, return5Y:18.2, return3Y:12.3, inceptionDate:"1999-03-10", vol:22.5, sharpe:1.5},
-  {symbol:"VXUS", name:"Vanguard Total Intl Stock",aum:80,  ter:0.07, holdings:8600, top10:11.3, yield:2.8, chg:-0.2, return5Y:7.2, return3Y:5.1, inceptionDate:"2011-01-26", vol:18.3, sharpe:0.9},
-  {symbol:"VEA",  name:"Vanguard FTSE Developed",  aum:135, ter:0.05, holdings:3900, top10:12.0, yield:2.6, chg:-0.1, return5Y:6.8, return3Y:4.8, inceptionDate:"2007-07-20", vol:17.5, sharpe:0.85},
-  {symbol:"VWO",  name:"Vanguard FTSE Emerging",   aum:85,  ter:0.08, holdings:5600, top10:24.5, yield:2.9, chg:-0.5, return5Y:5.1, return3Y:3.2, inceptionDate:"2005-03-04", vol:21.8, sharpe:0.7},
-  {symbol:"IWM",  name:"iShares Russell 2000",     aum:65,  ter:0.19, holdings:1960, top10:4.5,  yield:1.1, chg:0.7, return5Y:8.9, return3Y:6.2, inceptionDate:"2000-05-22", vol:20.1, sharpe:0.95},
-  {symbol:"SCHD", name:"Schwab US Dividend Eq.",   aum:60,  ter:0.06, holdings:104,  top10:41.0, yield:3.4, chg:0.2, return5Y:10.2, return3Y:7.8, inceptionDate:"2011-10-11", vol:14.8, sharpe:1.0},
-  {symbol:"VYM",  name:"Vanguard High Div Yield",  aum:55,  ter:0.06, holdings:530,  top10:18.7, yield:2.9, chg:0.3, return5Y:9.8, return3Y:7.2, inceptionDate:"2006-11-10", vol:13.5, sharpe:1.1},
-  {symbol:"ARKK", name:"ARK Innovation",           aum:6,   ter:0.75, holdings:35,   top10:55.0, yield:0.0, chg:-1.8, return5Y:3.2, return3Y:-5.1, inceptionDate:"2014-10-31", vol:35.2, sharpe:0.4},
-  {symbol:"XLK",  name:"Technology Select SPDR",   aum:75,  ter:0.09, holdings:65,   top10:65.2, yield:0.6, chg:1.1, return5Y:15.3, return3Y:11.8, inceptionDate:"1998-12-16", vol:19.8, sharpe:1.25},
-  {symbol:"XLF",  name:"Financial Select SPDR",    aum:45,  ter:0.09, holdings:73,   top10:52.0, yield:1.6, chg:0.3, return5Y:10.5, return3Y:8.1, inceptionDate:"1998-12-16", vol:16.2, sharpe:1.05},
-  {symbol:"XLE",  name:"Energy Select SPDR",       aum:35,  ter:0.09, holdings:23,   top10:75.0, yield:3.2, chg:-0.6, return5Y:8.7, return3Y:5.9, inceptionDate:"1998-12-16", vol:23.4, sharpe:0.88},
-  {symbol:"BND",  name:"Vanguard Total Bond Mkt",  aum:110, ter:0.03, holdings:11000,top10:8.2,  yield:4.1, chg:0.1, return5Y:3.1, return3Y:2.4, inceptionDate:"2007-04-03", vol:8.2, sharpe:0.6},
-  {symbol:"AGG",  name:"iShares Core US Aggregate",aum:105, ter:0.03, holdings:12500,top10:7.8,  yield:4.0, chg:0.1, return5Y:2.9, return3Y:2.2, inceptionDate:"2003-09-22", vol:7.9, sharpe:0.55},
-];
 var ETF_PEERS=null;
 function buildEtfPeers(set){
   ETF_PEERS={ter:set.map(function(d){return d.ter;}),holdings:set.map(function(d){return d.holdings;}),
@@ -5697,6 +5762,7 @@ function renderEtf(){
     var kk=ETF_SORT.k==="score"?"_s":ETF_SORT.k;
     rows.sort(function(a,b){return tabelSortVergelijk(a[kk],b[kk],ETF_SORT.dir||-1);});
   }else rows.sort(function(a,b){return b._s-a._s;});
+  renderScoreVerdeling('etfScoreVerdelingWrap',rows);
   $('etfBody').innerHTML=rows.map(function(d){
     var badge=scoreBadge(d._s);
     var risk=etfCloseRisk(d);
@@ -6302,7 +6368,6 @@ if($('etfCategory'))$('etfCategory').onchange=function(){
       : n+" fondsen geselecteerd \u2014 klik 'Vergelijk ETF's' om op te halen.",(isEU&&!MULTI_KEYS.eulerpool));
   }
 };
-if($('etfDemo'))$('etfDemo').onclick=function(){ETF_CURRENT=ETF_DEMO;renderEtf();};
 if($('etfBroker'))$('etfBroker').onchange=function(){
   renderEtf();
   var f=this.value;
@@ -7889,7 +7954,7 @@ function renderPortfolioTabel(lijst){
   return '<div class="scrollhint">\u2194 veeg horizontaal voor alle kolommen</div>'+
     (storingen.length?'<div style="font-size:11px;color:var(--accent);margin:6px 0">'+
       storingen.length+' positie(s) zonder meting'+(rijen.length?' \u2014 onderaan de tabel':'')+'.</div>':'')+
-    '<div class="panel-card"><table><thead>'+kop+'</thead><tbody>'+body+storingHtml+'</tbody></table></div>'+
+    '<div class="panel-card tabel-scroll"><table><thead>'+kop+'</thead><tbody>'+body+storingHtml+'</tbody></table></div>'+
     '<div style="font-size:11px;color:var(--muted);margin-top:6px">'+
     'De vier factorscores volgen de weegregelaars van het Screener-tabblad; pas die daar aan om de totaalscore te herwegen.</div>';
 }
@@ -7923,8 +7988,18 @@ function renderSpreiding(){
       '<span>'+lbl+'</span><span class="muted-tekst">'+detail+'</span></div>'+
       '<div class="bar" style="margin-top:2px"><i style="width:'+sc+'%"></i></div></div>';
   };
-  var sectorLijst=Object.keys(a.perSector).sort(function(x,y){return a.perSector[y]-a.perSector[x];})
-    .slice(0,6).map(function(s){return s+" "+(a.perSector[s]*100).toFixed(0)+"%";}).join(" \u00b7 ");
+  var sectorLijst=Object.keys(a.perSector).sort(function(x,y){return a.perSector[y]-a.perSector[x];});
+  var topSec=sectorLijst.slice(0,6);
+  var restPct=sectorLijst.slice(6).reduce(function(t,k){return t+a.perSector[k];},0);
+  var donutItems=topSec.map(function(k){return {label:k,pct:a.perSector[k]*100};});
+  if(restPct>0)donutItems.push({label:"overige sectoren",pct:restPct*100});
+  var donut=grafiekDonut(donutItems);
+  var legenda=donutItems.map(function(it,i){
+    return '<div style="display:flex;align-items:center;gap:6px;font-size:11.5px">'+
+      '<span style="width:9px;height:9px;border-radius:2px;background:'+GRAFIEK_KLEUREN[i%GRAFIEK_KLEUREN.length]+';flex:none"></span>'+
+      '<span style="flex:1">'+String(it.label).replace(/</g,"&lt;")+'</span>'+
+      '<span class="muted-tekst">'+it.pct.toFixed(0)+'%</span></div>';
+  }).join("");
 
   el.innerHTML='<div class="snap" style="border-left:3px solid '+kleur+'">'+
     '<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">'+
@@ -7934,7 +8009,7 @@ function renderSpreiding(){
     balk("Over posities",a.scorePos,a.effPos.toFixed(1)+" effectief van "+a.aantal)+
     balk("Over sectoren",a.scoreSec,a.effSec.toFixed(1)+" effectief")+
     balk("Over landen",a.scoreLand,a.effLand.toFixed(1)+" effectief")+
-    '<div style="font-size:11.5px;color:var(--muted);margin-top:8px">'+sectorLijst+'</div>'+
+    (donut?'<div style="display:flex;gap:16px;align-items:center;margin:8px 0">'+donut+'<div style="flex:1">'+legenda+'</div></div>':'')+
     (a.punten.length?'<ul style="margin:8px 0 0 16px;padding:0;font-size:12px">'+
       a.punten.map(function(p){return '<li style="margin:3px 0;color:'+(p.ernst==="hoog"?"var(--red)":"var(--accent)")+'">'+p.tekst+'</li>';}).join("")+
       '</ul>':'<div style="font-size:12px;color:var(--green);margin-top:8px">Geen concentratierisico\'s gevonden.</div>')+
@@ -8192,7 +8267,7 @@ function takeSnapshot(){
     if(u!=null)kern.uitgifte=u;
     return kern;
   });
-  HISTORY.push({date:new Date().toISOString().slice(0,10),ts:Date.now(),demo:DEMO_ACTIVE,
+  HISTORY.push({date:new Date().toISOString().slice(0,10),ts:Date.now(),demo:false,
     universum:($('exchange')&&$('exchange').options[$('exchange').selectedIndex])?$('exchange').options[$('exchange').selectedIndex].text:null,
     getoond:CURRENT.length,items:items});
   if(HISTORY.length>200)HISTORY=HISTORY.slice(-200);
@@ -8201,7 +8276,7 @@ function takeSnapshot(){
     ? " \u26a0\ufe0f "+zonderKoers+" van "+items.length+" zonder koers \u2014 die zijn later niet op rendement te toetsen."
     : "";
   tStat("Vastgelegd: "+items.length+" waarden (alleen kerndata) op "+
-    new Date().toLocaleDateString('nl-NL')+(DEMO_ACTIVE?" (let op: demodata)":"")+
+    new Date().toLocaleDateString('nl-NL')+
     (bron.length>CURRENT.length?" \u2014 inclusief "+(bron.length-CURRENT.length)+" die je filter uitviel":"")+waarschuwing, zonderKoers>0);
   historyBewaren();
   renderSnapList();
