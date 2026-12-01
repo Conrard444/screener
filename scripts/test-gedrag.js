@@ -237,6 +237,41 @@ function main() {
     check("lijst gewist zonder screening", ctx.$("aanbLijstWrap").innerHTML === "");
     ctx.exportAanbevelingenCsv();
     check("CSV-export zonder cachefouten na wissen", ctx.$("aanbStatus").innerHTML.indexOf("Niets te exporteren") > -1);
+
+    // ---- echte dekkingsmeting via Finnhub-holdings (async) ----
+    var fetchLog = [];
+    var h2 = maakSandbox({ velden: { horizon: "kort", mode: "stijgers" }, fetch: function (url) {
+      fetchLog.push(String(url));
+      if (String(url).indexOf("/etf/holdings") > -1) {
+        return Promise.resolve(harnas.resp(200, { holdings: [
+          { symbol: "XOM", percent: 25, sector: "Energy" },
+          { symbol: "CVX", percent: 20, industry: "Oil & Gas" },
+          { symbol: "NVDA", percent: 30, sector: "Technology" },
+          { symbol: "MYST", percent: 5 }
+        ] }));
+      }
+      return Promise.resolve(harnas.resp(200, {}));
+    } });
+    h2.ctx.MULTI_KEYS.finnhub = "FINNHUB-KEY";
+    check("sectornormalisatie: Finnhub-industrie naar eigen taxonomie",
+      h2.ctx.normaliseerSector("Financial Services") === "Financieel" &&
+      h2.ctx.normaliseerSector("Oil & Gas") === "Energie" &&
+      h2.ctx.normaliseerSector("bestaat niet") === null);
+    reeks.push(h2.ctx.haalEtfSectorDekking("XLE", "Energie").then(function (d) {
+      // 45 van 80 gewicht zit in Energie (XOM+CVX), NVDA is Technologie, MYST zonder sector
+      check("dekkingsmeting: 56% van het fonds zit in de doelsector", d && Math.round(d.pct) === 56, "pct: " + (d && d.pct));
+      check("dekkingsmeting: vermeldt holdings-aantal en bekende-sector-deel", d && d.n === 4 && Math.round(d.gedekt) === 94, JSON.stringify(d));
+      check("dekkingsmeting ging via het holdings-endpoint met token", fetchLog.length === 1 && fetchLog[0].indexOf("/etf/holdings?symbol=XLE") > -1 && fetchLog[0].indexOf("token=FINNHUB-KEY") > -1);
+      return h2.ctx.haalEtfSectorDekking("XLE", "Energie");
+    }).then(function () {
+      check("sessie-cache: tweede meting kost geen extra call", fetchLog.length === 1, "calls: " + fetchLog.length);
+    }));
+    reeks.push((function () {
+      var h3 = maakSandbox({ velden: {}, fetch: function () { return Promise.resolve(harnas.resp(200, {})); } });
+      return h3.ctx.haalEtfSectorDekking("XLE", "Energie").then(function (d) {
+        check("zonder Finnhub-sleutel geen dekkingsmeting (nette null)", d === null);
+      });
+    })());
   })();
 
   return Promise.all(reeks).then(function () {

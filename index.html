@@ -3842,6 +3842,64 @@ function etfMatchtSector(etf,sector){
   var n=naam.toLowerCase();
   return kw.some(function(k){return n.indexOf(k)>-1;});
 }
+
+// ---- Echte dekkingsmeting: hoeveel procent van het fonds zit in de doelsector ----
+// Route: Finnhub /etf/holdings (gebruikt al in fetchEtfFinnhub) geeft per positie een
+// gewicht en vaak een sector-/industrie-classificatie. Is die er niet, dan valt de
+// positie terug op de eigen SECTOR-tabel (ticker -> sector) die al in de app zit.
+// Eerlijk over de beperking: de meting geldt alleen over de posities die Finnhub
+// openbaart (vaak de top ~50) - het aandeel van het fonds met bekende sector staat
+// er daarom altijd bij. Herhaal-metingen kosten geen extra call: sessie-cache.
+var FINNHUB_INDUSTRY_SECTOR={
+  "Technology":"Technologie","Technologie":"Technologie","Software":"Technologie","Semiconductors":"Technologie",
+  "Financial Services":"Financieel","Banks":"Financieel","Banking":"Financieel",
+  "Healthcare":"Gezondheidszorg","Health Care":"Gezondheidszorg","Pharmaceuticals":"Gezondheidszorg","Biotechnology":"Gezondheidszorg",
+  "Energy":"Energie","Oil & Gas":"Energie",
+  "Consumer Cyclical":"Consument","Consumer Defensive":"Consument","Retail":"Consument","Consumer Goods":"Consument",
+  "Industrials":"Industrieel","Industrial":"Industrieel",
+  "Utilities":"Nuts",
+  "Communication Services":"Communicatie","Telecommunication":"Communicatie",
+  "Basic Materials":"Materialen","Materials":"Materialen",
+  "Real Estate":"Vastgoed"
+};
+function normaliseerSector(s){
+  if(!s)return null;
+  var k=String(s).trim();
+  var direct=FINNHUB_INDUSTRY_SECTOR[k];
+  if(direct)return direct;
+  var lk=k.toLowerCase();
+  for(var naam in FINNHUB_INDUSTRY_SECTOR){
+    if(naam.toLowerCase()===lk)return FINNHUB_INDUSTRY_SECTOR[naam];
+  }
+  return null;
+}
+var AANBEVELING_ETF_DEKKING={}; // fonds-symbool -> meetresultaat of {fout:true}
+function haalEtfSectorDekking(sym,doelSector){
+  if(AANBEVELING_ETF_DEKKING[sym])return Promise.resolve(AANBEVELING_ETF_DEKKING[sym]);
+  if(!MULTI_KEYS.finnhub)return Promise.resolve(null);
+  return getJson(FINNHUB_BASE+"/etf/holdings?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(MULTI_KEYS.finnhub))
+    .then(function(r){
+      var hl=(r&&r.holdings)||[];
+      if(!hl.length)throw {kind:"api",msg:"geen holdings bekend bij Finnhub"};
+      var tot=0,inDoel=0,metSector=0;
+      hl.forEach(function(h){
+        var w=+(h.percent!=null?h.percent:(h.weight!=null?h.weight:NaN));
+        if(!(w>0))return;
+        tot+=w;
+        var sec=normaliseerSector(h.sector||h.industry||h.finnhubIndustry)||
+          ((h.symbol&&typeof SECTOR!=="undefined")?(SECTOR[h.symbol]||null):null);
+        if(sec){ metSector+=w; if(sec===doelSector)inDoel+=w; }
+      });
+      if(!(tot>0))throw {kind:"api",msg:"geen gewichten in de holdings"};
+      var uit={pct:inDoel/tot*100,n:hl.length,gedekt:metSector/tot*100};
+      AANBEVELING_ETF_DEKKING[sym]=uit;
+      return uit;
+    })
+    .catch(function(){
+      AANBEVELING_ETF_DEKKING[sym]={fout:true};
+      return null;
+    });
+}
 // per sectorgat het goedkoopste passende fonds uit de laatste ETF-vergelijking (ETF_CURRENT)
 function aanbevelingEtfHints(gaten){
   var lijst=(typeof ETF_CURRENT!=="undefined"&&ETF_CURRENT.length)?ETF_CURRENT:[];
@@ -3950,8 +4008,9 @@ function renderAanbevelingen(){
         hints.map(function(h){
           var e=h.etf;
           return '<span class="trap ok" style="margin:2px 4px 2px 0;display:inline-block" '+
-            'title="Naam-match op de sector, geen blootstellingsberekening (de bronnen leveren geen sectorgewichten per fonds). Een sectorfonds spreidt binnen de sector over vele aandelen i.p.v. \u00e9\u00e9n los aandeel; TER en top-10-concentratie zeggen of het fonds zelf gespreid is.">'+
+            'title="Naam-match op de sector; de echte dekkingsmeting ernaast komt uit de holdings van Finnhub (gemeten over de openbaar gemaakte posities). Een sectorfonds spreidt binnen de sector over vele aandelen i.p.v. \u00e9\u00e9n los aandeel; TER en top-10-concentratie zeggen of het fonds zelf gespreid is.">'+
             'ETF voor '+h.sector.replace(/</g,"&lt;")+': '+e.symbol+' \u2014 '+(e.name||"").replace(/</g,"&lt;")+
+            '<span data-dek="'+e.symbol+'" class="muted-klein"></span>'+
             (e.ter!=null?' \u00b7 TER '+e.ter+'%':'')+
             (e.top10!=null?' \u00b7 top-10 '+e.top10+'%':'')+
             (h.keuze>1?' \u00b7 laagste TER van '+h.keuze+' treffers':'')+
@@ -3965,6 +4024,22 @@ function renderAanbevelingen(){
       topDonut+'<div style="flex:1">'+topLegenda+'</div></div></div>'+
       pfHtml+
       '</div>';
+    // echte dekkingsmeting per hint-fonds ophalen en in de badge bijschrijven;
+    // sessie-cache houdt het op \u00e9\u00e9n call per fonds, ook bij herberekenen
+    if(typeof hints!=="undefined"&&hints&&hints.length){
+      hints.forEach(function(hh){
+        haalEtfSectorDekking(hh.etf.symbol,hh.sector).then(function(d){
+          if(!d||d.fout)return;
+          var span=document.querySelector('[data-dek="'+hh.etf.symbol+'"]');
+          if(!span)return;
+          if(d.pct==null){span.innerHTML=' \u00b7 dekking onbekend';return;}
+          span.innerHTML=' \u00b7 <b style="color:var(--green)">'+Math.round(d.pct)+'%</b> in deze sector'+
+            ' (gemeten over '+d.n+' holdings'+
+            (d.gedekt<99?', '+Math.round(d.gedekt)+'% met bekende sector':'')+
+            ', Finnhub)';
+        });
+      });
+    }
   })();
 
   // ---- tabel ----
