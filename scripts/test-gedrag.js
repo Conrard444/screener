@@ -208,11 +208,35 @@ function main() {
     check("portefeuille-donut rendert bij gevulde portefeuille", ctx.$("aanbMixWrap").innerHTML.indexOf("Huidige portefeuille") > -1);
     check("mix-badges geven aanvullingsadvies", ctx.$("aanbLijstWrap").innerHTML.indexOf("vult") > -1 || ctx.$("aanbMixWrap").innerHTML.indexOf("interessant om te vullen") > -1);
 
+    // ETF-hint: een passend sectorfonds uit de laatste ETF-vergelijking dekt het gat
+    ctx.ETF_CURRENT = [
+      { symbol: "XLE", name: "Energy Select SPDR", ter: 0.09, top10: 75.0 },
+      { symbol: "XLC", name: "Communication Services Select SPDR", ter: 0.13, top10: 60.0 },
+      { symbol: "XLE2", name: "Energy Select SPDR duur", ter: 0.25 }
+    ];
+    ctx.renderAanbevelingen();
+    var mix = ctx.$("aanbMixWrap").innerHTML;
+    check("ETF-hint noemt het goedkoopste sectorfonds voor het gat", mix.indexOf("ETF voor Energie") > -1 && mix.indexOf("XLE") > -1, mix.slice(0, 200));
+    check("ETF-hint toont TER en top-10", mix.indexOf("TER 0.09%") > -1 && mix.indexOf("top-10 75%") > -1);
+    // herbereken knop bestaat en CSV-export werkt op de cache van de laatste berekening
+    ctx.Blob = function (parts) { this.parts = parts; };
+    ctx.URL = { createObjectURL: function () { return "blob:test"; }, revokeObjectURL: function () {} };
+    var gedownload = null;
+    ctx.document.createElement = function (tag) {
+      var e = h.el("export_" + tag);
+      e.click = function () { gedownload = e.download; };
+      return e;
+    };
+    ctx.exportAanbevelingenCsv();
+    check("CSV-export downloadt een aanbevelingen-bestand", /aanbevelingen-\d{4}-\d{2}-\d{2}\.csv/.test(gedownload || ""), "download: " + gedownload);
+    check("CSV-export meldt het aantal rijen", ctx.$("aanbStatus").innerHTML.indexOf("CSV ge\u00ebxporteerd") > -1);
     // geen data: nette melding en gewiste weergave
     ctx.CURRENT = []; ctx.ALLE_ANALYSES = [];
     ctx.renderAanbevelingen();
     check("melding zonder screening", ctx.$("aanbStatus").innerHTML.indexOf("Nog geen screening") > -1);
     check("lijst gewist zonder screening", ctx.$("aanbLijstWrap").innerHTML === "");
+    ctx.exportAanbevelingenCsv();
+    check("CSV-export zonder cachefouten na wissen", ctx.$("aanbStatus").innerHTML.indexOf("Niets te exporteren") > -1);
   })();
 
   return Promise.all(reeks).then(function () {

@@ -953,6 +953,7 @@ details[open] > summary{margin-bottom:4px}
         <span class="inline-lbl" style="color:var(--ink);font-weight:600">Top 20 over alle horizonnen</span>
         <span class="inline-lbl" id="aanbBron"></span>
         <button class="btn-ghost" id="aanbVervers" title="Herrekent de aanbevelingen met de laatst opgehaalde screening en je huidige portefeuille">Herberekenen</button>
+        <button class="btn-ghost" id="aanbCsv" title="Download de top-20 als CSV-bestand (rang, profielscores, robuustheid en mix-advies per aanbeveling)">CSV</button>
       </div>
     </div>
     <div class="status" id="aanbStatus"></div>
@@ -3815,11 +3816,77 @@ function aanbevelingMixBadge(d,mix){
   return {klasse:"",tekst:"al "+Math.round(secNu*100)+"% in "+sec};
 }
 
+// ---- ETF-alternatief voor een sectorgat: soms dekt een fonds de ontbrekende sector ----
+// Matchen op de naam van het fonds (bv. "Technology Select SPDR" bij sector Technologie):
+// de aangesloten bronnen leveren geen sectorblootstelling per fonds, dus een claim als
+// "dekt de sector voor 80%" zou verzonnen zijn. Wel eerlijk te zeggen: dit fonds heet
+// naar de sector, en met een sectorfonds spreid je binnen de sector over vele aandelen
+// i.p.v. één los aandeel. Ter-loopkosten (TER) en top-10-concentratie staan erbij, want
+// die bepalen of het fonds zelf gespreid is.
+var ETF_SECTOR_TREFWOORDEN={
+  "Technologie":["tech","semiconductor","software","digital"],
+  "Financieel":["financ","bank"],
+  "Gezondheidszorg":["health","biotech","pharma","medic"],
+  "Energie":["energy"],
+  "Consument":["consumer","staples","discretionary","retail"],
+  "Industrieel":["industr"],
+  "Nuts":["utilit"],
+  "Communicatie":["communication"],
+  "Materialen":["materials","commodit","basic"],
+  "Vastgoed":["real estate","reit","property"]
+};
+function etfMatchtSector(etf,sector){
+  var kw=ETF_SECTOR_TREFWOORDEN[sector];
+  if(!kw||!etf)return false;
+  var naam=String(etf.name||"")+" "+String(etf.trackingIndex||"");
+  var n=naam.toLowerCase();
+  return kw.some(function(k){return n.indexOf(k)>-1;});
+}
+// per sectorgat het goedkoopste passende fonds uit de laatste ETF-vergelijking (ETF_CURRENT)
+function aanbevelingEtfHints(gaten){
+  var lijst=(typeof ETF_CURRENT!=="undefined"&&ETF_CURRENT.length)?ETF_CURRENT:[];
+  if(!gaten||!gaten.length||!lijst.length)return [];
+  return gaten.map(function(sec){
+    var treffers=lijst.filter(function(e){return etfMatchtSector(e,sec);})
+      .sort(function(a,b){return (a.ter!=null?a.ter:99)-(b.ter!=null?b.ter:99);});
+    return treffers.length?{sector:sec,etf:treffers[0],keuze:treffers.length}:null;
+  }).filter(function(h){return !!h;});
+}
+
+// laatst berekende aanbevelingen, voor de CSV-export (en om zonder herrekening te tonen)
+var AANBEVELING_LAATSTE=null;
+
+function exportAanbevelingenCsv(){
+  var st=$('aanbStatus');
+  var la=AANBEVELING_LAATSTE;
+  if(!la||!la.top||!la.top.length){
+    if(st)st.innerHTML="Niets te exporteren \u2014 open het tabblad of klik Herberekenen zodra er een screening is.";
+    return;
+  }
+  var head=["rang","symbool","isin","naam","markt","sector","land",
+    "profiel_momentum","profiel_waarde","profiel_groei","profiel_kwaliteit","robust","mix"];
+  function esc(v){if(v==null)return"";var s=String(v);return /[",;\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
+  var rows=la.top.map(function(r,i){
+    var d=r.d,code=(typeof isinOf==="function")?isinOf(d):null;
+    var mb=aanbevelingMixBadge(d,la.mix);
+    return [i+1,d.symbol,code,(d.name||(typeof NAAM.toon==="function"?NAAM.toon(d):d.symbol)),d.market,
+      (d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||""),(code?code.slice(0,2):""),
+      r.per[0],r.per[1],r.per[2],r.per[3],(r.gem!=null?Math.round(r.gem):""),mb.tekst].map(esc).join(";");
+  });
+  var csv="\ufeff"+head.join(";")+"\n"+rows.join("\n"); // BOM voor Excel, puntkomma voor EU-locale
+  var blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
+  var url=URL.createObjectURL(blob);
+  var a=document.createElement('a');a.href=url;a.download="aanbevelingen-"+new Date().toISOString().slice(0,10)+".csv";
+  document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+  if(st)st.innerHTML="CSV ge\u00ebxporteerd ("+la.top.length+" aanbevelingen, puntkomma-gescheiden voor Excel).";
+}
+
 function renderAanbevelingen(){
   var st=$('aanbStatus');
   if(!st)return;
   var bron=(typeof ALLE_ANALYSES!=="undefined"&&ALLE_ANALYSES.length)?ALLE_ANALYSES:CURRENT;
   if(!bron||!bron.length){
+    AANBEVELING_LAATSTE=null;
     st.innerHTML="Nog geen screening om uit te raden \u2014 draai eerst een screening in het Aandelen-tabblad.";
     $('aanbBron').textContent="";
     $('aanbMixWrap').innerHTML="";
@@ -3832,6 +3899,7 @@ function renderAanbevelingen(){
   var alle=scoreMetProfielen(bron);
   var vrij=alle.filter(function(r){return !aanbevelingInBezit(r.d);});
   var top=vrij.slice(0,20);
+  AANBEVELING_LAATSTE={top:top,mix:mix,verwijderd:(alle.length-vrij.length),totaal:alle.length};
   if(!top.length){
     $('aanbMixWrap').innerHTML="";
     $('aanbLijstWrap').innerHTML='<div class="empty">De hele screening zit al in je portefeuille \u2014 niets aan te vullen.</div>';
@@ -3874,6 +3942,22 @@ function renderAanbevelingen(){
         (pfDonut||'<div class="muted-klein">geen koersen om gewichten te berekenen</div>')+'<div style="flex:1">'+(pfDonut?pfLegenda:"")+'</div></div></div>';
       if(gaten.length)pfHtml+='<div class="muted-klein" style="flex-basis:100%;margin-top:6px">Nog dun bezet en dus interessant om te vullen: '+
         gaten.map(function(g){return '<b style="color:var(--ink)">'+g.replace(/</g,"&lt;")+'</b>';}).join(" \u00b7 ")+'.</div>';
+      // ETF-alternatief per gat: een passend sectorfonds uit de laatste ETF-vergelijking.
+      // Eerlijk over wat er niet gemeten kan worden: de bronnen geven geen sectorblootstelling
+      // per fonds, dus dit is een naam-match, geen blootstellingsberekening.
+      var hints=aanbevelingEtfHints(gaten);
+      if(hints.length)pfHtml+='<div style="flex-basis:100%;margin-top:6px;font-size:12px">'+
+        hints.map(function(h){
+          var e=h.etf;
+          return '<span class="trap ok" style="margin:2px 4px 2px 0;display:inline-block" '+
+            'title="Naam-match op de sector, geen blootstellingsberekening (de bronnen leveren geen sectorgewichten per fonds). Een sectorfonds spreidt binnen de sector over vele aandelen i.p.v. \u00e9\u00e9n los aandeel; TER en top-10-concentratie zeggen of het fonds zelf gespreid is.">'+
+            'ETF voor '+h.sector.replace(/</g,"&lt;")+': '+e.symbol+' \u2014 '+(e.name||"").replace(/</g,"&lt;")+
+            (e.ter!=null?' \u00b7 TER '+e.ter+'%':'')+
+            (e.top10!=null?' \u00b7 top-10 '+e.top10+'%':'')+
+            (h.keuze>1?' \u00b7 laagste TER van '+h.keuze+' treffers':'')+
+            '</span>';
+        }).join("")+
+        '<div class="muted-klein" style="margin-top:4px">Vergelijk fondsen in het ETF-tabblad; ETF-hints komen uit de laatste vergelijking daar.</div>';
     }
     el.innerHTML='<div class="snap" style="display:flex;flex-wrap:wrap;gap:22px">'+
       '<div style="flex:1;min-width:220px"><b style="font-size:13px">Top-20 sectoren</b>'+
@@ -5381,6 +5465,7 @@ function runQueue(symbols,callsPer,fetchFn,label){
 
 $('run').onclick=run;
 if($('aanbVervers'))$('aanbVervers').onclick=function(){renderAanbevelingen();};
+if($('aanbCsv'))$('aanbCsv').onclick=function(){exportAanbevelingenCsv();};
 $('csv').onclick=function(){
   if(!CURRENT.length){setStatus($('status'),'Niets te exporteren \u2014 draai eerst een screening.',false);return;}
   buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT);
