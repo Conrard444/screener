@@ -914,7 +914,7 @@ details[open] > summary{margin-bottom:4px}
           <th data-k="upside" title="Wat de markt aan winstgroei inprijst (impl.), afgezet tegen wat het bedrijf werkelijk realiseert. Groen = het bedrijf haalt die groei; rood = de markt verwacht meer dan er tot nu toe gerealiseerd werd. Bij Europese aandelen staat hier het verwachte rendement van Eulerpool. LET OP: dit komt uit een DCF-model. Europese: Eulerpool's verwacht rendement. Anders afgeleid uit de P/E t.o.v. de eigen 5-jaarshistorie. LET OP: een DCF-uitkomst hangt volledig af van aannames over groei en kapitaalkost &mdash; dezelfde berekening kan bij realistische alternatieve aannames een twee keer zo hoge of lage waarde geven. Een \u00b1-teken betekent dat de bandbreedte erg breed is. Gebruik dit als gespreksstarter, niet als oordeel.">Ingeprijsd<span class="q">?</span></th>
           <th data-k="trap" title="Waarschuwing voor tegenstrijdige signalen. Val-trap = oogt goedkoop maar de winst of omzet krimpt (een 'waardeval'). Let op = één tegenstrijdig signaal. Consistent = de cijfers wijzen dezelfde kant op.">Val-trap<span class="q">?</span></th>
           <th data-k="_opgehaald" title="Wanneer de cijfers van dit effect zijn opgehaald. Bij een gemengd universum zie je zo welke gegevens vers zijn en welke van een eerdere screening komen — belangrijk als je scores over universa heen vergelijkt.">Opgehaald<span class="q">?</span></th>
-          <th data-k="score" title="Gecombineerde score 0-100, samengesteld uit momentum, waardering en groei volgens de weegregelaars hierboven. Hoger = stijgt én relatief goedkoop én groeiend. Een startpunt voor onderzoek, geen koopsignaal.">Score<span class="q">?</span></th>
+          <th data-k="score" title="Gecombineerde score 0-100, samengesteld uit momentum, waardering en groei volgens de weegregelaars hierboven, met een risicokorting op de hoge-volatiliteitsstaart (boven ~30% jaarvolatiliteit tot max 20%, zie de Volat.-kolom) en de val-trap-korting. Hoger = stijgt én relatief goedkoop én groeiend. Een startpunt voor onderzoek, geen koopsignaal.">Score<span class="q">?</span></th>
         </tr>
       </thead>
       <tbody id="tbody"></tbody>
@@ -1686,6 +1686,20 @@ function volScore(d){
   if(d==null||d.vol==null||isNaN(d.vol)||d.vol<=0)return null;
   return clampScore(100-(d.vol-10)*2);
 }
+// Risicokorting op de hoge-volatiliteitsstaart, opgenomen in totalScore na drievoudige
+// bevestiging in de accuratessemetingen (29-9: r=-0,41 n=105; 24-11: r=-0,41 n=105/205;
+// 1-12: r=-0,44, t=-7,07, n=211) met telkens vrijwel monotone kwintielen: boven ~30%
+// jaarvolatiliteit wordt het overrendement structureel negatief (kwintielen 1-12-2026:
+// Q3 26-28% -1,5pp, Q4 28,5-35% -6,2pp, Q5 35%+ -6,6pp). Bewust asymmetrisch: alleen de
+// staart afstraffen (max 20% korting vanaf 45%), niet de hele rangorde herrangschikken
+// - laag-vol correleert deels met 'geen langlopende groeiers', dus een volle weging
+// zou hetzelfde vak tweemaal meten en bij het eerste tegenregime omklappen.
+// Onbekende volatiliteit = geen korting (ontbrekende data is geen risico).
+function volKorting(d){
+  if(d==null||d.vol==null||isNaN(d.vol)||d.vol<=0)return 1;
+  if(d.vol<=30)return 1;
+  return Math.max(0.8, 1-(d.vol-30)/15*0.20);
+}
 // Is dit "goedkoop" of "goedkoop met reden"? Bij financiële nood of krimpende winst is een lage
 // waardering geen koopje maar een waarschuwing - de markt prijst het risico in.
 // Ongeldige waarderingscijfers eruit filteren vóór ze gescoord worden.
@@ -2454,7 +2468,9 @@ function rawScore(d){
   // Holdings/investeringsmaatschappijen: aparte logica, want P/E, groei en de gewone
   // kwaliteitsratio's zijn hier vertekend door portefeuille-herwaarderingen (zie toelichting bij de score).
   if(isHolding(d)){
-    return holdingScore(d); // geen val-trap-penalty: die is gebouwd op P/E/PEG-signalen die hier niet gelden
+    // geen val-trap-penalty: die is gebouwd op P/E/PEG-signalen die hier niet gelden;
+    // de volatiliteitskorting geldt wel - risico is hier geen mode-idee
+    return Math.round(holdingScore(d)*volKorting(d));
   }
   var base;
   if(currentMode()==='herstel'){
@@ -2471,7 +2487,7 @@ function rawScore(d){
       if(!(rest>0))return null; // al het gewicht zit in momentum maar er is geen momentumdata: geen eerlijke score mogelijk
       base = (val*w.wv + gro*w.wg + qual*w.wq)/rest;
       var t0=valueTrap(d);
-      return Math.round(base*(t0.level===2?0.75:(t0.level===1?0.90:1)));
+      return Math.round(base*(t0.level===2?0.75:(t0.level===1?0.90:1))*volKorting(d));
     }
 
     // Momentum is de best onderbouwde factor, maar mag niet in zijn eentje een aandeel
@@ -2487,7 +2503,7 @@ function rawScore(d){
   }
   var t=valueTrap(d);
   var penalty=t.level===2?0.75:(t.level===1?0.90:1);
-  return Math.round(base*penalty);
+  return Math.round(base*penalty*volKorting(d));
 }
 // totaalscore: de ruwe score. Vroeger gedempt met bewaarde scores; die worden niet
 // meer opgeslagen (scores zijn een afgeleide, geen meting) dus de demping verviel.
@@ -3715,7 +3731,7 @@ function render(){
         if(d.vol==null)return '<td class="num">\u2014</td>';
         var lbl=medVol!=null?(d.vol<medVol?'<span style="display:block;font-size:9.5px;color:var(--muted)">rustig</span>':'<span style="display:block;font-size:9.5px;color:var(--muted)">beweeglijk</span>'):'';
         var vs=volScore(d);
-        var lbl2=vs!=null?'<span style="display:block;font-size:9.5px;color:var(--muted)" title="Kandidaat-score uit de jaarvolatiliteit (10%=100, 35%=50, 60%=0). Nog niet in de totaalscore: eerst via de accuratesse-meting toetsen.">vol-score '+vs+'</span>':'';
+        var lbl2=vs!=null?'<span style="display:block;font-size:9.5px;color:var(--muted)" title="Score uit de jaarvolatiliteit (10%=100, 35%=50, 60%=0), nog steeds een kandidaat-factor buiten de weging. De hoge-volatiliteitsstaart kómt wèl in de totaalscore: boven ~30% jaarvolatiliteit loopt de score een risicokorting op tot max 20% (bij 45% of hoger), drievoudig bevestigd in de accuratessemetingen.">vol-score '+vs+'</span>':'';
         return '<td class="num" title="Jaarlijkse koersvolatiliteit uit de koershistorie v&oacute;&oacute;r dit moment (trailing, dus niet over de houdperiode). In de accuratessemeting presteerde de laagst volatiele kwintiel duidelijk het best: de laag-vol anomalie.">'+d.vol.toFixed(1)+lbl+lbl2+'</td>';
       })()+
       '<td class="num">'+fmt(d.pe)+'</td>'+
