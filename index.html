@@ -656,6 +656,10 @@ var KOERSCACHE={
   .tab:hover{color:var(--ink);background:var(--panel-2)}
   .tab.active{color:var(--accent);border-bottom-color:var(--accent);background:var(--panel);font-weight:700}
   .tabpane{display:none}
+  .subtabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .subtab{background:var(--panel);border:1px solid var(--line);color:var(--muted);padding:6px 14px;font-family:'IBM Plex Sans';font-weight:600;font-size:12.5px;cursor:pointer;border-radius:999px;transition:all 0.2s ease}
+  .subtab:hover{color:var(--ink);border-color:var(--muted)}
+  .subtab.active{color:var(--accent);border-color:var(--accent);font-weight:700}
   
 /* ---- Centrale weergave-klassen ----
    Veelvoorkomende combinaties die voorheen overal als inline style stonden. */
@@ -723,6 +727,7 @@ details[open] > summary{margin-bottom:4px}
     .control-row{padding:8px 10px;gap:6px 8px}
     button{padding:10px 14px;font-size:13px}
     .tab{padding:8px 12px;font-size:12px}
+    .subtab{padding:6px 10px;font-size:12px}
     .kpi{min-width:100%}
   }
   .scrollhint{display:none;font-size:11px;color:var(--muted);margin:6px 2px;font-family:'IBM Plex Mono'}
@@ -965,11 +970,16 @@ details[open] > summary{margin-bottom:4px}
   <div class="tabpane" id="tab-aanbevelingen">
     <div class="control-panel">
       <div class="control-row compact">
-        <span class="inline-lbl" style="color:var(--ink);font-weight:600">Top 20 over alle horizonnen</span>
+        <span class="inline-lbl" id="aanbTitel" style="color:var(--ink);font-weight:600">Top 20 over alle horizonnen</span>
         <span class="inline-lbl" id="aanbBron"></span>
         <button class="btn-ghost" id="aanbVervers" title="Herrekent de aanbevelingen met de laatst opgehaalde screening en je huidige portefeuille">Herberekenen</button>
         <button class="btn-ghost" id="aanbCsv" title="Download de top-20 als CSV-bestand (rang, profielscores, robuustheid en mix-advies per aanbeveling)">CSV</button>
       </div>
+    </div>
+    <div class="subtabs" id="aanbSubtabs">
+      <button class="subtab active" data-aanb-sub="alles">Top 20 &middot; alle horizonnen</button>
+      <button class="subtab" data-aanb-sub="lang">Langetermijn</button>
+      <button class="subtab" data-aanb-sub="kort">1-3 dagen</button>
     </div>
     <div class="status" id="aanbStatus"></div>
     <p class="sub" style="margin-top:10px">
@@ -982,8 +992,13 @@ details[open] > summary{margin-bottom:4px}
       in je archief</b>, dus de beste aandelen uit een S&amp;P-500-screening \u00e9n een Europese screening staan samen
       in dezelfde top-20; archiefcijfers krijgen een leeftijdslabel. Posities die je al hebt verdwijnen uit de
       lijst; in plaats daarvan laat de mix-kolom zien welke kandidaat je portefeuille
-      <em>verbreedt</em> qua sector of land. Net als de screener is dit een
-      onderzoeksrangschikking op publieke cijfers, geen koopsignaal.
+      <em>verbreedt</em> qua sector of land. Met de subtabbladen kies je de horizon:
+      <b>Langetermijn</b> rangschikt alleen op de langetermijn-profielen (waarde, kwaliteit
+      en de Magic Formula van Greenblatt), en <b>1-3 dagen</b> rangschikt op de
+      1-3-beursdag-signalen uit je eigen koersreeks (candlestick-patroon, dagzet, Bollinger)
+      <em>samen met</em> het opwaartse potentieel &mdash; zonder noemenswaardig opwaarts
+      potentieel kan een aandeel in dat subtabblad niet hoog eindigen. Net als de screener
+      is dit een onderzoeksrangschikking op publieke cijfers, geen koopsignaal.
     </p>
     <div id="aanbMixWrap"></div>
     <div id="aanbLijstWrap"></div>
@@ -3898,7 +3913,7 @@ var AANBEVELING_PROFIELEN=[
   {naam:"Wrd.", horizon:"lang", wm:10,wv:50,wg:10,wq:30, uitleg:"waarde-profiel: lange horizon, waardering zwaar"},
   {naam:"Gr.",  horizon:"kort", wm:20,wv:0,wg:50,wq:30, uitleg:"groei-profiel: korte horizon, groei zwaar"},
   {naam:"Kwal.",horizon:"lang", wm:10,wv:0,wg:30,wq:60, uitleg:"kwaliteitsprofiel: lange horizon, de bewezen standaardweging"},
-  {naam:"Greenblatt", speciaal:"greenblatt", uitleg:"Magic-Formula-profiel (Greenblatt 2005): rangsom van winstrendement (1/P/E, alleen P/E > 0) en kapitaalrendement (ROIC-WACC-spread uit SecuritiesDB, anders ROIC/ROE). Ranggewijs, zodat de schaalverschillen tussen ratio en spread niet mengen. Ontbreekt een van beide onderdelen, dan valt het profiel weg uit het gemiddelde - nooit invullen."}
+  {naam:"Greenblatt", horizon:"lang", speciaal:"greenblatt", uitleg:"Magic-Formula-profiel (Greenblatt 2005): rangsom van winstrendement (1/P/E, alleen P/E > 0) en kapitaalrendement (ROIC-WACC-spread uit SecuritiesDB, anders ROIC/ROE). Ranggewijs, zodat de schaalverschillen tussen ratio en spread niet mengen. Ontbreekt een van beide onderdelen, dan valt het profiel weg uit het gemiddelde - nooit invullen."}
 ];
 // Magic-Formula-profiel: geen weegregelaar-patroon maar een rangsom over de set zelf,
 // want winstrendement en kapitaalrendement zijn geen van beide een 0-100-factor-score.
@@ -4158,15 +4173,128 @@ function renderAanbevelingen(){
   var alle=scoreMetProfielen(bron);
   var vrij=alle.filter(function(r){return !aanbevelingInBezit(r.d);});
   var top=vrij.slice(0,20);
-  AANBEVELING_LAATSTE={top:top,mix:mix,bronMap:bronMap,verwijderd:(alle.length-vrij.length),totaal:alle.length};
+  AANBEVELING_LAATSTE={top:top,mix:mix,bronMap:bronMap,alle:alle,vrij:vrij,verwijderd:(alle.length-vrij.length),totaal:alle.length};
   if(!top.length){
     $('aanbMixWrap').innerHTML="";
     $('aanbLijstWrap').innerHTML='<div class="empty">De hele screening zit al in je portefeuille \u2014 niets aan te vullen.</div>';
     return;
   }
 
-  // ---- mix-paneel: verdeling van de top-20 naast de huidige portefeuille ----
-  (function(){
+  renderAanbSub();
+  });
+}
+
+// ---- Aanbevelingen: subtabbladen (langetermijn / 1-3 dagen) ----
+var AANB_SUB="alles";
+var AANB_SUB_TITELS={alles:"Top 20 over alle horizonnen",lang:"Top 20 langetermijn",kort:"Top 20 voor 1-3 dagen"};
+function beursdagSignaalScore(d){
+  if(!d)return null;
+  var delen=[];
+  if(d.patroon!=null&&!isNaN(+d.patroon))delen.push(clampScore(+d.patroon));
+  if(d.chg!=null&&!isNaN(+d.chg))delen.push(clampScore(50-(+d.chg)));
+  if(d.bollZ!=null&&!isNaN(+d.bollZ))delen.push(clampScore(50-(+d.bollZ)*25));
+  if(!delen.length)return null;
+  return Math.round(delen.reduce(function(s,x){return s+x;},0)/delen.length);
+}
+function opwaartsPotentieelScore(d){
+  if(!d)return null;
+  var up=(d.upside!=null)?+d.upside:(d.expectedReturn!=null?+d.expectedReturn:NaN);
+  if(isNaN(up))return null;
+  return {raw:+up.toFixed(1),score:clampScore((up+10)/40*100)};
+}
+function aanbevelingLangRijen(vrij){
+  var idx=AANBEVELING_PROFIELEN.map(function(p,i){return p.horizon==="lang"?i:-1;}).filter(function(i){return i>=0;});
+  return (vrij||[]).map(function(r){
+    var telt=0,som=0;
+    idx.forEach(function(i){var s=r.per[i];if(s!=null&&!isNaN(s)){telt++;som+=s;}});
+    return {d:r.d,per:r.per,telt:telt,gem:telt?som/telt:null};
+  }).filter(function(r){return r.telt>=2;})
+    .sort(function(a,b){return (b.gem||0)-(a.gem||0);});
+}
+function aanbevelingKortRijen(vrij){
+  return (vrij||[]).map(function(r){
+    var pot=opwaartsPotentieelScore(r.d);
+    if(!pot)return null;
+    var sig=beursdagSignaalScore(r.d);
+    var som=pot.score+(sig!=null?sig:0), telt=sig!=null?2:1;
+    return {d:r.d,per:r.per,sig:sig,upRaw:pot.raw,gem:Math.round(som/telt)};
+  }).filter(function(r){return !!r;})
+    .sort(function(a,b){return (b.gem||0)-(a.gem||0);});
+}
+function renderAanbSub(){
+  var la=AANBEVELING_LAATSTE;
+  if(!la||!la.vrij||!la.top||!la.top.length)return;
+  var titel=$('aanbTitel');
+  if(titel)titel.textContent=AANB_SUB_TITELS[AANB_SUB]||AANB_SUB_TITELS.alles;
+  var mix=la.mix, bronMap=la.bronMap, alle=la.alle, vrij=la.vrij;
+  var bezitNote='Posities die je al bezit zijn weggelaten'+
+    (vrij.length<alle.length?' ('+(alle.length-vrij.length)+' van '+alle.length+' gescreende effecten al in bezit)':'')+'. ';
+  function rijBegin(r,i){
+    var d=r.d;
+    var herkomst=bronMap[aanbevelingSleutel(d)];
+    var oudLbl=(herkomst&&herkomst.bron==="archief")
+      ?'<span class="muted-klein" style="display:block" title="Dit aandeel komt uit je archief: de cijfers dateren van het moment van ophalen, niet van nu.">uit archief \u00b7 '+
+        (typeof archiefLeeftijd==="function"?archiefLeeftijd(d._opgehaald||Date.now()):"")+' geleden</span>'
+      :"";
+    return '<tr><td class="num">'+(i+1)+'</td>'+
+      '<td class="l"><span class="tk">'+NAAM.toon(d,22)+'</span><span class="mkt '+d.market+'">'+d.market+'</span>'+oudLbl+'</td>'+
+      '<td class="l" style="color:var(--muted);font-size:12px">'+(d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||"\u2014")+'</td>';
+  }
+  function mixCel(d){
+    var mb=aanbevelingMixBadge(d,mix);
+    return '<td class="l">'+(mb.klasse?'<span class="trap '+mb.klasse+'" style="cursor:help" title="Sectoraandeel in je portefeuille is nu minder dan 8% \u2014 deze kandidaat verbreedt.">'+mb.tekst+'</span>':'<span class="muted-klein">'+mb.tekst+'</span>')+'</td></tr>';
+  }
+  var mixKop='<th class="l" title="Wat deze kandidaat voor de spreiding van je portefeuille betekent: vult hij een dun bezette sector of een nieuw land aan, of stapel je juist op wat je al hebt?">Mix<span class="q">?</span></th>';
+  var rijen,kop,body,voet;
+  if(AANB_SUB==="lang"){
+    rijen=aanbevelingLangRijen(vrij).slice(0,20);
+    var idx=AANBEVELING_PROFIELEN.map(function(p,i){return p.horizon==="lang"?i:-1;}).filter(function(i){return i>=0;});
+    kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
+      idx.map(function(i){var p=AANBEVELING_PROFIELEN[i];return '<th title="'+p.uitleg+'">'+p.naam+'<span class="q">?</span></th>';}).join("")+
+      '<th title="Gemiddelde van de langetermijn-profielscores waarvoor data beschikbaar is. Minimaal twee langetermijn-profielen met data, anders valt het aandeel weg.">Langetermijn<span class="q">?</span></th>'+
+      mixKop+'</tr>';
+    body=rijen.map(function(r,i){
+      var badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
+      var cellen=idx.map(function(i2){var s=r.per[i2];return '<td class="num">'+(s==null?"\u2014":s)+'</td>';}).join("");
+      return rijBegin(r,i)+cellen+'<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+mixCel(r.d);
+    }).join("");
+    voet=bezitNote+'Alleen de lange-horizon-profielen (Wrd., Kwal. en de Magic Formula) bepalen deze rangschikking; de profielscores lopen via dezelfde scoreketens als de screener. Bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.';
+  }else if(AANB_SUB==="kort"){
+    rijen=aanbevelingKortRijen(vrij).slice(0,20);
+    kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
+      '<th title="Gemiddelde van de beschikbare 1-3-beursdag-signalen uit de eigen koersreeks: candlestick-patroon (50 = geen patroon, bullish hoger), dagzet omgekeerd (hard gevallen = herstelpotentieel) en Bollinger-z (ver onder het 20-daagse gemiddelde = oververkocht). Zelfde omkeerhypothese als RSI (Jegadeesh 1990), horizon 1-3 beursdagen.">1-3d signaal<span class="q">?</span></th>'+
+      '<th title="Opwaarts potentieel in procent (DCF-upside van SecuritiesDB, verwacht rendement van Eulerpool, of P/E-afwijking t.o.v. de eigen 5-jaarshistorie). Verplicht in deze lijst: zonder dit cijfer staat een aandeel hier niet.">Potentieel<span class="q">?</span></th>'+
+      '<th title="Gemiddelde van het 1-3-dagen-signaal en het opwaartse potentieel - om hoog te staan moet het kortetermijnpotentieel \u00e9n het korte signaal sterk zijn.">1-3d score<span class="q">?</span></th>'+
+      mixKop+'</tr>';
+    body=rijen.map(function(r,i){
+      var badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
+      return rijBegin(r,i)+
+        '<td class="num">'+(r.sig==null?"\u2014":r.sig)+'</td>'+
+        '<td class="num">'+(r.upRaw!=null?((r.upRaw>0?"+":"")+r.upRaw+"%"):"\u2014")+'</td>'+
+        '<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+mixCel(r.d);
+    }).join("");
+    voet=bezitNote+'Rangschikking op 1-3 beursdagen: het gemiddelde van het 1-3-dagen-signaal (patroon, dagzet, Bollinger-z uit je eigen koersreeks) en het opwaartse potentieel. Het potentieel is verplicht - zonder dit cijfer geen plaats in deze lijst. Eerlijke noot: dit is geen daghandel-tool; alle data zijn dagelijkse slotkoersen.';
+  }else{
+    rijen=la.top;
+    kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
+      AANBEVELING_PROFIELEN.map(function(p){return '<th title="'+p.uitleg+'">'+p.naam+'<span class="q">?</span></th>';}).join("")+
+      '<th title="Gemiddelde van de profielscores waarvoor data beschikbaar is - een aandeel moet het op alle profielen goed doen om hier hoog te staan. Minimaal twee profielen met data, anders valt het aandeel weg.">Robuust<span class="q">?</span></th>'+
+      mixKop+'</tr>';
+    body=rijen.map(function(r,i){
+      var badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
+      var profiel=r.per.map(function(s){return '<td class="num">'+(s==null?"\u2014":s)+'</td>';}).join("");
+      return rijBegin(r,i)+profiel+'<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+mixCel(r.d);
+    }).join("");
+    voet=bezitNote+'Profielscores lopen via dezelfde scoreketens (incl. volatiliteits- en val-trap-korting) als de screener; "Robuust" is het gemiddelde profielscore. Let op: bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.';
+  }
+  renderAanbMixPaneel(rijen,mix);
+  $('aanbLijstWrap').innerHTML='<div class="scrollhint">\u2194 veeg horizontaal voor alle kolommen</div>'+
+    '<div class="panel-card tabel-scroll"><table><thead>'+kop+'</thead><tbody>'+body+'</tbody></table></div>'+
+    '<div class="muted-klein" style="margin-top:6px">'+voet+'</div>';
+}
+
+// ---- mix-paneel: verdeling van de getoonde lijst naast de huidige portefeuille ----
+function renderAanbMixPaneel(top,mix){
     var el=$('aanbMixWrap'); if(!el)return;
     var secTeller={};
     top.forEach(function(r){
@@ -4241,36 +4369,6 @@ function renderAanbevelingen(){
         });
       });
     }
-  })();
-
-  // ---- tabel ----
-  var kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
-    AANBEVELING_PROFIELEN.map(function(p){return '<th title="'+p.uitleg+'">'+p.naam+'<span class="q">?</span></th>';}).join("")+
-    '<th title="Gemiddelde van de profielscores waarvoor data beschikbaar is - een aandeel moet het op alle profielen goed doen om hier hoog te staan. Minimaal twee profielen met data, anders valt het aandeel weg.">Robuust<span class="q">?</span></th>'+
-    '<th class="l" title="Wat deze kandidaat voor de spreiding van je portefeuille betekent: vult hij een dun bezette sector of een nieuw land aan, of stapel je juist op wat je al hebt?">Mix<span class="q">?</span></th></tr>';
-  var body=top.map(function(r,i){
-    var d=r.d, badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
-    var mb=aanbevelingMixBadge(d,mix);
-    var profiel=r.per.map(function(s){return '<td class="num">'+(s==null?"\u2014":s)+'</td>';}).join("");
-    var herkomst=bronMap[aanbevelingSleutel(d)];
-    var oudLbl=(herkomst&&herkomst.bron==="archief")
-      ?'<span class="muted-klein" style="display:block" title="Dit aandeel komt uit je archief: de cijfers dateren van het moment van ophalen, niet van nu.">uit archief \u00b7 '+
-        (typeof archiefLeeftijd==="function"?archiefLeeftijd(d._opgehaald||Date.now()):"")+' geleden</span>'
-      :"";
-    return '<tr><td class="num">'+(i+1)+'</td>'+
-      '<td class="l"><span class="tk">'+NAAM.toon(d,22)+'</span><span class="mkt '+d.market+'">'+d.market+'</span>'+oudLbl+'</td>'+
-      '<td class="l" style="color:var(--muted);font-size:12px">'+(d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||"\u2014")+'</td>'+
-      profiel+
-      '<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+
-      '<td class="l">'+(mb.klasse?'<span class="trap '+mb.klasse+'" style="cursor:help" title="Sectoraandeel in je portefeuille is nu minder dan 8% \u2014 deze kandidaat verbreedt.">'+mb.tekst+'</span>':'<span class="muted-klein">'+mb.tekst+'</span>')+'</td>'+
-      '</tr>';
-  }).join("");
-  $('aanbLijstWrap').innerHTML='<div class="scrollhint">\u2194 veeg horizontaal voor alle kolommen</div>'+
-    '<div class="panel-card tabel-scroll"><table><thead>'+kop+'</thead><tbody>'+body+'</tbody></table></div>'+
-    '<div class="muted-klein" style="margin-top:6px">Posities die je al bezit zijn weggelaten'+
-    (vrij.length<alle.length?' ('+(alle.length-vrij.length)+' van '+alle.length+' gescreende effecten al in bezit)':'')+
-    '. Profielscores lopen via dezelfde scoreketens (incl. volatiliteits- en val-trap-korting) als de screener; "Robuust" is het gemiddelde profielscore. Let op: bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.</div>';
-  });
 }
 
 // ---- Sorteerbare tabellen: één module voor screener, ETF en portefeuille ----
@@ -5831,6 +5929,14 @@ function runQueue(symbols,callsPer,fetchFn,label){
 $('run').onclick=run;
 if($('aanbVervers'))$('aanbVervers').onclick=function(){renderAanbevelingen();};
 if($('aanbCsv'))$('aanbCsv').onclick=function(){exportAanbevelingenCsv();};
+document.querySelectorAll('.subtab').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('.subtab').forEach(function(x){x.classList.remove('active');});
+    b.classList.add('active');
+    AANB_SUB=b.dataset.aanbSub||'alles';
+    renderAanbSub();
+  });
+});
 $('csv').onclick=function(){
   if(!CURRENT.length){setStatus($('status'),'Niets te exporteren \u2014 draai eerst een screening.',false);return;}
   buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT);
