@@ -904,7 +904,7 @@ details[open] > summary{margin-bottom:4px}
   <div id="holdingsNote"></div>
   <div id="archiefHint"></div>
   <div id="legeKolommenHint"></div>
-  <div id="scoreVerdelingWrap"></div>
+
   <div id="breedteWrap"></div>
   <div id="dailyDiffWrap"></div>
   <div class="scrollhint">&#8596; veeg horizontaal om alle kolommen te zien</div>
@@ -4352,7 +4352,6 @@ function render(){
   var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",mom121:"mom121",patroon:"patroon",bollZ:"bollZ",nr4:"nr4",rvol:"rvol",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",revG:"revG",epsG:"epsG",upside:"upside",_opgehaald:"_opgehaald",tempo:"_tempo",qual:"_q",trap:"_trap",score:"_s",altmanZ:"altmanZ",piotroski:"piotroski",divYield:"divYield",mcap:"_mcap"};
   var k=km[sortKey]||"_s";
   rows.sort(function(a,b){var x=a[k],y=b[k];if(typeof x==="string")return sortDir*x.localeCompare(y);if(x==null)x=-Infinity;if(y==null)y=-Infinity;return sortDir*(x-y);});
-  renderScoreVerdeling('scoreVerdelingWrap',rows);
   marktbreedteBanner(rows);
   $('tbody').innerHTML=rows.map(function(d){
     var badge=scoreBadge(d._s);
