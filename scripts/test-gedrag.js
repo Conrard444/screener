@@ -230,11 +230,28 @@ function main() {
     ctx.exportAanbevelingenCsv();
     check("CSV-export downloadt een aanbevelingen-bestand", /aanbevelingen-\d{4}-\d{2}-\d{2}\.csv/.test(gedownload || ""), "download: " + gedownload);
     check("CSV-export meldt het aantal rijen", ctx.$("aanbStatus").innerHTML.indexOf("CSV ge\u00ebxporteerd") > -1);
-    // geen data: nette melding en gewiste weergave
+    // archief-unie: kandidaten uit eerdere universa (bv. Europa na een S&P-500-run) verschijnen mee,
+    // en bij een dubbele notering wint de recentste meting
+    ctx.ARCHIEF.aandelen["USZZZ"] = Object.assign({}, ctx.CURRENT[7], { symbol: "ZZZ", market: "EU", sector: "Consument", _opgehaald: Date.now() - 36 * 3600 * 1000 });
+    ctx.ARCHIEF.aandelen["USAAA"] = Object.assign({}, ctx.CURRENT[0], { symbol: "AAA", sector: "Verouderd uit archief" });
+    ctx.renderAanbevelingen();
+    lijst = ctx.$("aanbLijstWrap").innerHTML;
+    check("archief-kandidaat uit een ander universum verschijnt in de top-20", lijst.indexOf(">ZZZ<") > -1, "ZZZ ontbreekt");
+    check("archief-kandidaat krijgt een leeftijdslabel (uit archief \u00b7 1 dag geleden)", lijst.indexOf("uit archief") > -1);
+    check("dubbele notering: de laatste screening wint van het archief", lijst.indexOf("Verouderd uit archief") === -1);
+    check("bron-label telt de laatste screening en het archief apart",
+      /laatste screening \(\d+\) \+ archief \(\d+\)/.test(ctx.$("aanbBron").textContent), ctx.$("aanbBron").textContent);
+
+    // lege laatste screening maar gevuld archief: de aanbeveling valt terug op het archief
     ctx.CURRENT = []; ctx.ALLE_ANALYSES = [];
     ctx.renderAanbevelingen();
-    check("melding zonder screening", ctx.$("aanbStatus").innerHTML.indexOf("Nog geen screening") > -1);
-    check("lijst gewist zonder screening", ctx.$("aanbLijstWrap").innerHTML === "");
+    check("lege laatste screening: aanbeveling valt terug op het archief", ctx.$("aanbBron").textContent.indexOf("archief (2)") > -1, ctx.$("aanbBron").textContent);
+
+    // geen enkele data meer: nette melding en gewiste weergave
+    ctx.ARCHIEF.aandelen = {};
+    ctx.renderAanbevelingen();
+    check("melding zonder screening \u00e9n zonder archief", ctx.$("aanbStatus").innerHTML.indexOf("Nog geen screening") > -1);
+    check("lijst gewist zonder screening en archief", ctx.$("aanbLijstWrap").innerHTML === "");
     ctx.exportAanbevelingenCsv();
     check("CSV-export zonder cachefouten na wissen", ctx.$("aanbStatus").innerHTML.indexOf("Niets te exporteren") > -1);
 
