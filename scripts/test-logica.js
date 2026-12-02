@@ -41,6 +41,21 @@ check("volScore: lage volatiliteit scoort hoger", C.volScore({ vol: 15 }) > C.vo
 check("volScore klemt in 0..100", inBereik(C.volScore({ vol: 120 })), "werd " + C.volScore({ vol: 120 }));
 check("volScore(35) = 50 (neutraal midden)", C.volScore({ vol: 35 }) === 50, "werd " + C.volScore({ vol: 35 }));
 
+// ---------------- A2b. Volatiliteitskorting in totalScore (drievoudig bevestigd)
+console.log("\nA2b. Volatiliteitskorting");
+var VK = C.volKorting;
+check("volKorting: onbekende volatiliteit = geen korting (1)", VK({}) === 1 && VK({ vol: null }) === 1);
+check("volKorting: 30% is de drempel, geen korting", VK({ vol: 30 }) === 1 && VK({ vol: 25 }) === 1);
+check("volKorting: 37,5% = 10% korting, 45%+ = plafond 20%", VK({ vol: 37.5 }) === 0.9 && VK({ vol: 45 }) === 0.8 && VK({ vol: 70 }) === 0.8);
+check("totalScore: zelfde cijfers, hogere volatiliteit = lagere score",
+  T({ pe: 20, revG: 5, epsG: 5, roe: 15, margin: 10, de: 0.5, chg: 1, mom1m: 2, vol: 20 })
+    > T({ pe: 20, revG: 5, epsG: 5, roe: 15, margin: 10, de: 0.5, chg: 1, mom1m: 2, vol: 50 }),
+  "werd " + T({ pe: 20, revG: 5, epsG: 5, roe: 15, margin: 10, de: 0.5, chg: 1, mom1m: 2, vol: 20 })
+    + " vs " + T({ pe: 20, revG: 5, epsG: 5, roe: 15, margin: 10, de: 0.5, chg: 1, mom1m: 2, vol: 50 }));
+check("totalScore: zonder volatiliteit geen straf t.o.v. lage volatiliteit",
+  T({ pe: 20, revG: 5, epsG: 5, roe: 15, margin: 10, de: 0.5, chg: 1, mom1m: 2 })
+    === T({ pe: 20, revG: 5, epsG: 5, roe: 15, margin: 10, de: 0.5, chg: 1, mom1m: 2, vol: 15 }));
+
 // ---------------- A3. Groei-tempo: tastbare groeisnelheid (verdubbelingstijd van de winst)
 console.log("\nA3. Groei-tempo");
 var GT = C.VELD.groeiTempo;

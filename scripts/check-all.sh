@@ -38,6 +38,12 @@ if [ -f scripts/acc-replay.js ] && command -v node >/dev/null 2>&1; then
   node scripts/acc-replay.js --zelftest || FAIL=1
 fi
 
+# Zelftest van het sleutelloze archief-bakscript (EDGAR-extractie op fixtures):
+# draait mee zodat de nightly action niet met stille parser-drift kan publiceren.
+if [ -f scripts/maal-archief.js ] && command -v node >/dev/null 2>&1; then
+  node scripts/maal-archief.js --zelftest || FAIL=1
+fi
+
 if [ $FAIL -eq 1 ]; then
   echo ""
   echo "KWALITEITSCONTROLE MISLUKT — Los de fouten op voordat je commit."
