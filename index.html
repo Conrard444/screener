@@ -804,25 +804,10 @@ details[open] > summary{margin-bottom:4px}
   </div>
 
   <div class="control-panel">
+    <!-- rij 1: acties en weergave - wat je bij elke screening aanraakt -->
     <div class="control-row">
       <span class="inline-lbl" id="srcIndicator">Bronnen worden beheerd bij <b>Instellingen</b></span>
       <span class="inline-lbl" id="quotaBar" style="font-size:11px;margin-left:12px"></span>
-      <button class="btn-ghost" id="csv" title="Download de huidige tabel als CSV-bestand (voor Excel of eigen analyse)">CSV</button>
-      <label class="chk" style="margin-left:auto"
-        title="Analyseer élk aandeel in het universum in plaats van alleen de meest bewegende. Kost meer API-calls, maar levert een volledig scorebereik voor je accuratesse-meting.">
-        <input type="checkbox" id="volledigeAnalyse" style="width:auto">
-        <span>volledige analyse</span>
-      </label>
-      <label class="chk"
-        title="Vergelijk elk aandeel met zijn eigen sectorgenoten in plaats van met absolute drempels. Een koers-winstverhouding van 15 betekent iets anders bij een nutsbedrijf dan bij software; zonder deze correctie meet de score deels sectorkenmerken.">
-        <input type="checkbox" id="sectorNeutraal" style="width:auto">
-        <span>sectorneutraal</span>
-      </label>
-      <label class="chk"
-        title="Haalt winstverrassingen (hoeveel de winst afweek van de verwachting) en analistenramingen op, inclusief het meningsverschil tussen analisten. Kost 1 tot 2 extra calls per aandeel. Wordt bewaard voor latere analyse en telt niet mee in de score.">
-        <input type="checkbox" id="winstVerrassing" style="width:auto">
-        <span>winstcijfers &amp; ramingen</span>
-      </label>
       <select id="colPreset" style="max-width:170px" title="Kies welke kolommen zichtbaar zijn, zodat alles op je scherm past">
         <option value="minimaal">Kolommen: minimaal</option>
         <option value="essentie">Kolommen: essentie</option>
@@ -832,16 +817,18 @@ details[open] > summary{margin-bottom:4px}
         <option value="beursdag">Kolommen: beursdag (1-3 dagen)</option>
         <option value="alles" selected>Kolommen: alles</option>
       </select>
+      <button class="btn-ghost" id="csv" title="Download de huidige tabel als CSV-bestand (voor Excel of eigen analyse)">CSV</button>
+      <button class="btn-ghost" id="loadLast" style="margin-left:auto" title="Toon de laatst opgehaalde screening opnieuw, zonder API-calls te verbruiken" aria-label="Toon laatste screening">Laatste tonen</button>
       <button class="btn-go" id="run" aria-label="Voer screening uit">Screenen</button>
-      <button class="btn-ghost" id="loadLast" title="Toon de laatst opgehaalde screening opnieuw, zonder API-calls te verbruiken" aria-label="Toon laatste screening">Laatste tonen</button>
       <!-- verborgen velden: behouden voor compatibiliteit met bestaande logica -->
       <select id="source" class="verborgen"><option value="finnhub" selected>finnhub</option><option value="fmp">fmp</option><option value="eodhd">eodhd</option></select>
       <input type="password" id="apikey" class="verborgen" autocomplete="off">
       <span id="keylabel" class="verborgen"></span>
       <button id="saveKey" class="verborgen"></button>
     </div>
+    <!-- rij 2: veelgebruikte scan-instellingen -->
     <div class="control-row compact" id="filterRow">
-      <span class="inline-lbl" style="color:var(--ink);font-weight:600">Filters:</span>
+      <span class="inline-lbl" style="color:var(--ink);font-weight:600">Scan:</span>
       <div class="field"><label>Universum</label><select id="exchange">
           <optgroup label="Verenigde Staten — via SecuritiesDB + Finnhub">
             <option value="US_SMALL">VS compact (15 grootste)</option>
@@ -864,10 +851,6 @@ details[open] > summary{margin-bottom:4px}
       <div class="field"><label title="Hoeveel aandelen de screening toont (de schatting ernaast is het verwachte API-callverbruik)">Aantal<span id="costHint" style="text-transform:none;letter-spacing:0;margin-left:4px"></span></label><select id="limit" title="Hoeveel aandelen de screening toont"><option value="15">15</option><option value="25" selected>25</option><option value="40">40</option></select></div>
       <div class="field"><label title="Stijgers: rangschikt op de vier factoren met jouw weging. Overdreven dalers: zoekt aandelen die hard zijn gedaald maar fundamenteel gezond bleven.">Zoekmodus</label><select id="mode"><option value="stijgers" selected>Stijgers (momentum)</option><option value="herstel">Overdreven dalers</option></select></div>
       <div class="field"><label title="Korte termijn: relatieve scores, reageert snel maar schommelt. Lange termijn: trage fundamenten, absolute scores + demping — veel stabieler.">Horizon</label><select id="horizon"><option value="kort" selected>Kort (reactief)</option><option value="lang">Lang (stabiel)</option></select></div>
-      <div class="field"><label title="Minimale beurswaarde van het bedrijf">Marktwaarde &gt;</label><input type="number" id="mcap" value="0" style="width:70px" title="In miljarden dollars, bv. 10 = groter dan $10 mld"><span class="inline-lbl">mld $</span></div>
-      <div class="field"><label>P/E &lt;</label><input type="number" id="pemax" value="40" style="width:70px"></div>
-      <div class="field"><label>Dividend &gt;</label><input type="number" id="divYieldMin" value="0" style="width:70px"><span class="inline-lbl">%</span></div>
-      <div class="field"><label>Altman Z &gt;</label><input type="number" id="altmanZMin" value="1.81" style="width:70px" title="Faillissementsrisico: < 1.81 = distress-zone"></div>
       <div class="field"><label title="Filter de resultaten op type: alleen holdings (investeringsmaatschappijen) of juist alleen operationele bedrijven.">Type</label><select id="typeFilter">
           <option value="all">Alles</option>
           <option value="operating">Alleen bedrijven</option>
@@ -875,6 +858,12 @@ details[open] > summary{margin-bottom:4px}
           <option value="new">Verberg wat ik al heb</option>
         </select>
       </div>
+      <button class="btn-ghost" id="filterToggle" style="height:26px;padding:0 10px;font-size:11px;margin-left:auto" title="Toon of verberg de detailfilters (waardering, dividend, financiële gezondheid en opties die API-calls kosten)">Meer filters ▾</button>
+    </div>
+    <!-- rij 3: detailfilters - standaard ingeklapt, alleen voor wie ze nodig heeft -->
+    <div class="control-row compact" id="filterDetail" style="display:none">
+      <span class="inline-lbl" style="color:var(--ink);font-weight:600">Detail:</span>
+      <div class="field"><label title="Minimale beurswaarde van het bedrijf">Marktwaarde &gt;</label><input type="number" id="mcap" value="0" style="width:70px" title="In miljarden dollars, bv. 10 = groter dan $10 mld"><span class="inline-lbl">mld $</span></div>
       <div class="field"><label title="Filter op marktkapitalisatie-klasse (Large/Mid/Small). Dit is een klasse-indeling; het veld Marktwaarde hierboven filtert op een exact minimum.">Marktcap</label><select id="mcapRange" title="Filter op marktkapitalisatie-klasse; het veld Marktwaarde filtert op een exact minimum in mld $">
           <option value="all">Alle</option>
           <option value="large">Large Cap (&gt;$10B)</option>
@@ -882,7 +871,22 @@ details[open] > summary{margin-bottom:4px}
           <option value="small">Small Cap (&lt;$2B)</option>
         </select>
       </div>
+      <div class="field"><label>P/E &lt;</label><input type="number" id="pemax" value="40" style="width:70px"></div>
+      <div class="field"><label>Dividend &gt;</label><input type="number" id="divYieldMin" value="0" style="width:70px"><span class="inline-lbl">%</span></div>
+      <div class="field"><label>Altman Z &gt;</label><input type="number" id="altmanZMin" value="1.81" style="width:70px" title="Faillissementsrisico: &lt; 1.81 = distress-zone"></div>
       <div class="field"><label>Piotroski &ge;</label><input type="number" id="piotroskiMin" value="5" style="width:70px" title="Financiële gezondheid: 0-9, hoger = beter"></div>
+      <label class="chk" style="margin-left:8px" title="Analyseer élk aandeel in het universum in plaats van alleen de meest bewegende. Kost meer API-calls, maar levert een volledig scorebereik voor je accuratesse-meting.">
+        <input type="checkbox" id="volledigeAnalyse" style="width:auto">
+        <span>volledige analyse</span>
+      </label>
+      <label class="chk" title="Vergelijk elk aandeel met zijn sectorgenoten in plaats van met absolute drempels. Een koers-winstverhouding van 15 betekent iets anders bij een nutsbedrijf dan bij software; zonder deze correctie meet de score deels sectorkenmerken.">
+        <input type="checkbox" id="sectorNeutraal" style="width:auto">
+        <span>sectorneutraal</span>
+      </label>
+      <label class="chk" title="Haalt winstverrassingen (hoeveel de winst afweek van de verwachting) en analistenramingen op, inclusief het meningsverschil tussen analisten. Kost 1 tot 2 extra calls per aandeel. Wordt bewaard voor latere analyse en telt niet mee in de score.">
+        <input type="checkbox" id="winstVerrassing" style="width:auto">
+        <span>winstcijfers &amp; ramingen</span>
+      </label>
     </div>
     <div class="control-row compact" id="wegingRow">
       <span class="inline-lbl" style="color:var(--ink);font-weight:600">Weging<span id="wnote" style="color:var(--accent);font-weight:400"></span>:</span>
@@ -898,6 +902,7 @@ details[open] > summary{margin-bottom:4px}
   <div class="status" id="status"></div>
 
   <div id="holdingsNote"></div>
+  <div id="archiefHint"></div>
   <div id="scoreVerdelingWrap"></div>
   <div id="breedteWrap"></div>
   <div id="dailyDiffWrap"></div>
@@ -6431,6 +6436,36 @@ function laadSleutelloosArchief(){
   });
   return SLEUTELLOOS_ARCHIEF;
 }
+// jaarcyclus-annualisatie van koersvolatiliteit uit \u00e9\u00e9n reeks: gedeeld door de EU-route
+// (Eulerpool charting) en de VS-route (Stooq-bars uit het nachtelijke archief). Minimaal 30
+// dagrendementen, anders null - geen short-window giswerk.
+function volatiliteitUitReeks(reeks){
+  var n=reeks?reeks.length:0;
+  if(n<40)return null;
+  var dagrend=[];
+  for(var i=1;i<n;i++){
+    if(reeks[i-1].c>0)dagrend.push((reeks[i].c-reeks[i-1].c)/reeks[i-1].c);
+  }
+  if(dagrend.length<30)return null;
+  var gem=dagrend.reduce(function(s,x){return s+x;},0)/dagrend.length;
+  var variantie=dagrend.reduce(function(s,x){return s+(x-gem)*(x-gem);},0)/dagrend.length;
+  return +(Math.sqrt(variantie)*Math.sqrt(252)*100).toFixed(1);
+}
+
+// verklaart lege signaalkolommen: het nachtelijke archief (SEC EDGAR + Stooq voor VS) bestaat
+// pas na de eerste bake. Zonder het zijn 12-1, patroon, Boll, NR4, R. Vol en VS-volatiliteit
+// leeg voor het VS-universum - beter een zichtbare verklaring dan een stille lege kolom.
+function archiefHintTonen(a,rijen){
+  var el=$('archiefHint'); if(!el)return;
+  var heeftVS=(rijen||[]).some(function(d){return d&&d.market==="US";});
+  var heeftInhoud=a&&((a.prijssignalen&&Object.keys(a.prijssignalen).length)||(a.fundamentals&&Object.keys(a.fundamentals).length));
+  if(!heeftVS||heeftInhoud){el.innerHTML="";return;}
+  el.innerHTML='<div class="status">Nachtelijk archief (SEC EDGAR + Stooq, keyless) is nog niet beschikbaar - '+
+    'daarom zijn de kolommen 12\u22121, Patroon, Boll, NR4, R. Vol en Volat. leeg voor het VS-universum. '+
+    'De eerste bake draait automatisch \u2019s nachts; daarna vullen deze kolommen zich zonder extra API-calls. '+
+    'Europese aandelen halen hun signalen rechtstreeks uit Eulerpool en hebben dit archief niet nodig.</div>';
+}
+
 // verrijkt een set screeningsrijen met het archief: naam/sector/land waar de reguliere
 // bronnen niets gaven, en de ruwe EDGAR-jaren waaruit beneishMScore/montierCScore rekenen.
 // De afgeleide velden worden hier berekend en op de rij gezet, zodat opslag (RUN_FIELDS,
@@ -6438,6 +6473,7 @@ function laadSleutelloosArchief(){
 function verrijkMetSleutelloos(rijen){
   return laadSleutelloosArchief().then(function(a){
     if(!a)(a={});
+    archiefHintTonen(a,rijen);
     (rijen||[]).forEach(function(d){
       if(!d||!d.symbol)return;
       var rec=(a.fundamentals||{})[String(d.symbol).toUpperCase()]||null;
@@ -6459,6 +6495,9 @@ function verrijkMetSleutelloos(rijen){
             .filter(function(b){return b.c!=null&&!isNaN(b.c);});
           var sig=reeksSignalen(reeks);
           Object.keys(sig).forEach(function(sv){ if(d[sv]==null)d[sv]=sig[sv]; });
+          // volatiliteit uit dezelfde bars als SecuritiesDB die vaak niet geeft (zelfde
+          // functie als de Eulerpool-route): vult de Volat.-kolom voor het VS-universum
+          if(d.vol==null){var av=volatiliteitUitReeks(reeks);if(av!=null)d.vol=av;}
         }
       }
       var info=(a.equities||{})[String(d.symbol).toUpperCase()]||null;
@@ -6852,15 +6891,9 @@ function fetchOhlcvEuler(isin,token,dagen){
       // presteren historisch beter dan hun risico rechtvaardigt.
       var vol=null, maxTerugval=null;
       if(reeks.length>=40){
-        var dagrend=[];
-        for(var i=1;i<reeks.length;i++){
-          if(reeks[i-1].c>0)dagrend.push((reeks[i].c-reeks[i-1].c)/reeks[i-1].c);
-        }
-        if(dagrend.length>=30){
-          var gem=dagrend.reduce(function(s,x){return s+x;},0)/dagrend.length;
-          var variantie=dagrend.reduce(function(s,x){return s+(x-gem)*(x-gem);},0)/dagrend.length;
-          vol=+(Math.sqrt(variantie)*Math.sqrt(252)*100).toFixed(1);   // op jaarbasis
-        }
+        // jaarcyclus-volatiliteit via de gedeelde functie (zelfde berekening als de
+        // Stooq-bars uit het nachtelijke archief): \u00e9\u00e9n implementatie, geen drift
+        vol=volatiliteitUitReeks(reeks);
         // grootste tussentijdse terugval: hoe diep ging het onderuit vanaf een piek
         var piek=reeks[0].c, diepste=0;
         reeks.forEach(function(r){
@@ -8220,6 +8253,18 @@ if($('exchange'))$('exchange').addEventListener('change',function(){
   else if($('status').className.indexOf("err")>-1){ setStatus($('status'),null,false); }
 });
 if($('colPreset'))$('colPreset').onchange=applyColumnPreset;
+// inklapbare detailfilters: voorkeur blijft bewaard tussen bezoeken
+if($('filterToggle')&&$('filterDetail')){
+  var detailOpen=false;
+  try{detailOpen=localStorage.getItem('filterDetailOpen')==='1';}catch(e){}
+  var zetDetail=function(open){
+    $('filterDetail').style.display=open?'':'none';
+    $('filterToggle').textContent=open?'Minder filters \u25b4':'Meer filters \u25be';
+    try{localStorage.setItem('filterDetailOpen',open?'1':'0');}catch(e){}
+  };
+  zetDetail(detailOpen);
+  $('filterToggle').onclick=function(){detailOpen=!detailOpen;zetDetail(detailOpen);};
+}
 if($('volledigeAnalyse'))$('volledigeAnalyse').onchange=function(){
   if(typeof showCostEstimate==="function")showCostEstimate();
 };

@@ -415,6 +415,24 @@ function main() {
       ctx4.rvolScore(reeks121.slice(0, 21).map(function (r) { return { t: r.t, c: r.c }; })) === null);
     check("reeksSignalen neemt NR4 en relatief volume mee als kandidaat-velden",
       (function () { var s = ctx4.reeksSignalen(reeks121); return s.nr4 === 0 && s.rvol === 1; })());
+    var volReeks = [];
+    for (var vi = 0; vi < 40; vi++) volReeks.push({ t: "2026-11-" + ("" + (1 + vi)).slice(-2), c: 100 * Math.pow(1.05, vi) });
+    check("volatiliteitUitReeks: constante dagrendementen geven 0.0",
+      ctx4.volatiliteitUitReeks(volReeks) === 0, "kreeg " + ctx4.volatiliteitUitReeks(volReeks));
+    var volReeks2 = [];
+    for (var vj = 0; vj < 41; vj++) volReeks2.push({ t: "2026-11-" + ("" + (1 + vj)).slice(-2), c: vj % 2 ? 105 : 100 });
+    check("volatiliteitUitReeks: alternerende beweging geeft nage rekende 77.5",
+      ctx4.volatiliteitUitReeks(volReeks2) === 77.5, "kreeg " + ctx4.volatiliteitUitReeks(volReeks2));
+    check("volatiliteitUitReeks: te korte reeks = null",
+      ctx4.volatiliteitUitReeks(volReeks.slice(0, 20)) === null);
+    ctx4.archiefHintTonen(null, [{ symbol: "AAPL", market: "US" }]);
+    check("archief-hint verschijnt voor het VS-universum als het archief ontbreekt",
+      h4.el("archiefHint").innerHTML.indexOf("Nachtelijk archief") > -1,
+      h4.el("archiefHint").innerHTML);
+    ctx4.archiefHintTonen(null, [{ symbol: "ASML", market: "EU" }]);
+    check("archief-hint blijft leeg zonder VS-aandelen (EU haalt signalen direct uit Eulerpool)",
+      h4.el("archiefHint").innerHTML === "",
+      h4.el("archiefHint").innerHTML);
     check("kolomweergave 'kortetermijn' (swing) toont de trendfactoren, de beursdag-view de 1-3-dagsignalen",
       ctx4.COL_PRESETS.kortetermijn.indexOf("mom121") > -1 &&
       ctx4.COL_PRESETS.kortetermijn.indexOf("nr4") === -1 &&
@@ -470,7 +488,7 @@ function main() {
       return Promise.resolve(harnas.resp(404, {}));
     } });
     reeks.push(h5.ctx.verrijkMetSleutelloos([
-      { symbol: "AAPL", pe: 10, sector: "Overig", name: null }
+      { symbol: "AAPL", pe: 10, sector: "Overig", name: null, market: "US" }
     ]).then(function (rijen) {
       check("archief-merge zet EDGAR-jaren en berekent beneishM/montierC",
         rijen[0].edgarJaren.length === 2 && rijen[0].beneishM === -2.35 && rijen[0].montierC === 1,
@@ -484,6 +502,11 @@ function main() {
       check("Stooq-bars vullen ook NR4 (geen compressie: 0) en relatief volume (\u00d71.0)",
         rijen[0].nr4 === 0 && rijen[0].rvol === 1,
         "nr4=" + rijen[0].nr4 + " rvol=" + rijen[0].rvol);
+      check("Stooq-bars vullen volatiliteit via de gedeelde functie (nage rekend 1.3)",
+        rijen[0].vol === 1.3, "vol=" + rijen[0].vol);
+      check("archief-hint blijft leeg zodra het archief inhoud heeft",
+        h5.el("archiefHint").innerHTML === "",
+        h5.el("archiefHint").innerHTML);
     }));
     var h6 = maakSandbox({ velden: {}, fetch: function () { return Promise.resolve({ ok: false }); } });
     reeks.push(h6.ctx.verrijkMetSleutelloos([{ symbol: "AAPL", pe: 10 }]).then(function (rijen) {
