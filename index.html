@@ -3221,6 +3221,34 @@ function koersQuote(sym){
 function koersNu(sym){
   return koersQuote(sym).then(function(q){ return q?q.c:null; });
 }
+// Zelfde koers, maar zonder fouten te verzwijgen: bij een 429 verwerpt deze functie,
+// zodat OPHAALPOOL na het wachten opnieuw kan proberen. koersQuote/koersNu geven bij
+// fouten null terug en een herpoging is dan onmogelijk.
+function koersPrijs(sym){
+  if(!MULTI_KEYS.finnhub)return Promise.resolve(null);
+  return getJson(FINNHUB_BASE+'/quote?symbol='+encodeURIComponent(sym)+'&token='+encodeURIComponent(MULTI_KEYS.finnhub))
+    .then(function(q){ return (q&&q.c!=null)?q.c:null; });
+}
+// Gedeelde koersenophaler voor de accuratesse-metingen: getrottleerd en parallel
+// zoals de screening zelf (OPHAALPOOL), in plaats van alles tegelijk afvuren —
+// boven de 60 calls/min van Finnhub volgde anders een 429-cascade die de meting leeg liet.
+function getrottleKoersen(symList,haalSym,statusFn){
+  var prijzen={},mislukt=0;
+  var items=(symList||[]).map(function(sym){
+    return {sym:sym,callsPer:1,haal:function(){return haalSym(sym);}};
+  });
+  return OPHAALPOOL.loop(items,{
+    parallel:5, throttle:true,
+    voortgang:function(klaar,totaal){ if(statusFn)statusFn("Koersen ophalen… "+klaar+"/"+totaal); },
+    status:statusFn
+  }).then(function(r){
+    (r.geslaagd||[]).forEach(function(g){
+      if(g.data!=null&&g.data>0)prijzen[g.item.sym]=g.data; else mislukt++;
+    });
+    mislukt+=(r.mislukt||[]).length;
+    return {prijzen:prijzen,mislukt:mislukt};
+  });
+}
 function rsiScore(data){
   if(!data||!Array.isArray(data.c)||!data.c.length)return null;
   var laatste=data.c[data.c.length-1];
@@ -3305,22 +3333,17 @@ function signaalAccuratesseMeten(){
   if(!MULTI_KEYS.finnhub){ setStatus(st,'Accuratesse meten vereist een Finnhub-sleutel.',true); return; }
   setStatus(st,null,false);
   st.textContent="Accuratesse meten…";
-  var rijen=[], klaar=0;
-  var seq=Promise.resolve();
-  syms.forEach(function(sym){
-    seq=seq.then(function(){
+  var rijen=[];
+  getrottleKoersen(syms,koersPrijs,function(t){ st.textContent=t; }).then(function(res){
+    syms.forEach(function(sym){
       var snap=h[sym][h[sym].length-1];
-      return koersNu(sym).then(function(nu){
-        var rend=snap.koers!=null&&nu?((nu/snap.koers-1)*100):null;
-        Object.keys(snap.scores||{}).forEach(function(f){
-          if(snap.scores[f]!=null)rijen.push({sym:sym,factor:f,score:snap.scores[f],rend:rend,datum:snap.datum});
-        });
-        klaar++;
-        st.textContent="Accuratesse meten… "+klaar+"/"+syms.length;
+      var nu=res.prijzen[sym];
+      var rend=snap.koers!=null&&nu?((nu/snap.koers-1)*100):null;
+      Object.keys(snap.scores||{}).forEach(function(f){
+        if(snap.scores[f]!=null)rijen.push({sym:sym,factor:f,score:snap.scores[f],rend:rend,datum:snap.datum});
       });
     });
-  });
-  seq.then(function(){
+  }).then(function(){
     lijst.innerHTML=renderSignaalAccuratesse(rijen);
     st.textContent="Accuratesse gemeten over "+rijen.length+" factor-waarnemingen.";
     var rap=accuratesseRapportMaken(rijen);
@@ -9154,12 +9177,8 @@ function meetEtfAccuratesse(){
     return;
   }
   tStat("Actuele koersen ophalen voor "+symList.length+" fondsen\u2026");
-  var prijzen={},mislukt=0,tot=symList.length;
-  Promise.all(symList.map(function(sym,i){
-    return koersNu(sym).then(function(nu){ if(nu!=null&&nu>0)prijzen[sym]=nu; else mislukt++; })
-      .catch(function(){ mislukt++; })
-      .then(function(){ if(i%4===0||i===tot-1)tStat("Koersen ophalen\u2026 "+(i+1)+"/"+tot); });
-  })).then(function(){
+  getrottleKoersen(symList,koersPrijs,tStat).then(function(res){
+    var prijzen=res.prijzen,mislukt=res.mislukt;
     if(!Object.keys(prijzen).length){ tStat("Geen actuele koersen ontvangen ("+mislukt+" mislukt). Europese fondsen noteert Finnhub niet op ISIN; die vallen buiten deze meting.",true); return; }
     var rijen=[];
     ETF_HISTORY.forEach(function(s){
@@ -9345,21 +9364,19 @@ function meetAccuratesse(){
   tStat("Actuele koersen ophalen voor "+symList.length+" waarden\u2026");
   var prijzen={},mislukt=0;
   var key=(MULTI_KEYS.finnhub||MULTI_KEYS.fmp||MULTI_KEYS.eodhd||($('apikey')?$('apikey').value.trim():null));
-  var vragen=[],tot=symList.length;
-  symList.forEach(function(sym,i){
-    vragen.push(quoteOnly(sym,key).then(function(q){ if(q&&q.price!=null)prijzen[sym]=q.price; else mislukt++; })
-      .catch(function(){ mislukt++; })
-      .then(function(){ if(i%4===0||i===tot-1)tStat("Koersen ophalen\u2026 "+(i+1)+"/"+tot); }));
-  });
-  Promise.all(vragen).then(function(){
+  getrottleKoersen(symList,function(sym){
+    return quoteOnly(sym,key).then(function(q){ return (q&&q.price!=null)?q.price:null; });
+  },tStat).then(function(res){
+    prijzen=res.prijzen; mislukt=res.mislukt;
     if(!Object.keys(prijzen).length){ tStat("Geen actuele koersen ontvangen ("+mislukt+" mislukt). Controleer je sleutels bij Instellingen.",true); return; }
     var divLijst=Object.keys(prijzen);
     tStat("Koersen binnen \u2014 dividendhistorie ophalen voor "+divLijst.length+" waarden\u2026");
-    var divVragen=divLijst.map(function(sym){
-      return dividendHistorie(sym,key).then(function(rij){ if(rij)DIV_HIST[sym]=rij; })
-        .catch(function(){});
+    var divItems=divLijst.map(function(sym){
+      return {sym:sym,callsPer:1,haal:function(){ return dividendHistorie(sym,key); }};
     });
-    return Promise.all(divVragen).then(function(){ berekenEnToonAccuratesse(oud,prijzen); });
+    return OPHAALPOOL.loop(divItems,{parallel:5,throttle:true,status:tStat}).then(function(){
+      berekenEnToonAccuratesse(oud,prijzen);
+    });
   });
 }
 function berekenEnToonAccuratesse(snaps,prices){
