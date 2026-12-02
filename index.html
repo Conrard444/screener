@@ -903,6 +903,7 @@ details[open] > summary{margin-bottom:4px}
 
   <div id="holdingsNote"></div>
   <div id="archiefHint"></div>
+  <div id="legeKolommenHint"></div>
   <div id="scoreVerdelingWrap"></div>
   <div id="breedteWrap"></div>
   <div id="dailyDiffWrap"></div>
@@ -4465,6 +4466,50 @@ function render(){
   }).join("");
   renderHoldingsNote();
   if(typeof applyColumnPreset==="function")applyColumnPreset();
+  LAATSTE_ROWS=rows;
+  verbergLegeKolommen(rows);
+}
+
+// verbergt kolommen die in de huidige resultaatset volledig leeg zijn, en benoemt ze
+// boven de tabel zodat het geen stille informatie verdwijning is (AGENTS.md: geen infoverlies).
+// Herrekent de kolommen op elke render en bij elke preset-wissel - vult een kolom zich
+// later (bijv. na de eerste archief-bake), dan verschijnt ze vanzelf weer.
+var LAATSTE_ROWS=null;
+function kolomIsLeeg(rows,veld){
+  for(var r=0;r<rows.length;r++){
+    var v=rows[r]?rows[r][veld]:null;
+    if(v!=null&&!(typeof v==="number"&&isNaN(v))&&v!=="")return false;
+  }
+  return true;
+}
+function verbergLegeKolommen(rows){
+  var el=$('legeKolommenHint');
+  var table=document.querySelector('#tab-screener table');
+  if(!table||!el)return;
+  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",mom121:"mom121",patroon:"patroon",bollZ:"bollZ",nr4:"nr4",rvol:"rvol",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",divYield:"divYield",revG:"revG",epsG:"epsG",upside:"upside",tempo:"_tempo",qual:"_q",score:"_s",_opgehaald:"_opgehaald",trap:"_trap"};
+  var altijdZichtbaar={symbol:1,isin:1,sector:1,price:1,score:1,_opgehaald:1,trap:1};
+  var verborgen=[];
+  Array.prototype.forEach.call(table.querySelectorAll('thead th'),function(th,i){
+    var k=th.dataset.k;
+    if(!k)return;
+    var veld=km[k]||k;
+    if(altijdZichtbaar[k]||altijdZichtbaar[veld])return;
+    if(kolomIsLeeg(rows,veld)){th.style.display="none";verborgen.push(k);}
+    else if(th.style.display==="none")th.style.display="";
+  });
+  // bijhorende cellen per rij op dezelfde index verbergen/herstellen
+  var zichtbaar=[];
+  Array.prototype.forEach.call(table.querySelectorAll('thead th'),function(th){zichtbaar.push(th.style.display!=="none");});
+  Array.prototype.forEach.call(table.querySelectorAll('tbody tr'),function(tr){
+    Array.prototype.forEach.call(tr.children,function(td,i){
+      td.style.display=zichtbaar[i]===false?"none":"";
+    });
+  });
+  if(verborgen.length){
+    el.innerHTML='<div class="status" style="opacity:0.75">Verborgen in deze resultaten (geen enkele waarde): '+
+      verborgen.join(", ")+
+      ' \u2014 vullen zodra de bron ze levert. Zichtbaar via kolomtitel-sortering blijven ze bewaard in de data en de CSV.</div>';
+  } else el.innerHTML="";
 }
 
 var BASE="https://financialmodelingprep.com/stable";
@@ -6462,7 +6507,9 @@ function archiefHintTonen(a,rijen){
   if(!heeftVS||heeftInhoud){el.innerHTML="";return;}
   el.innerHTML='<div class="status">Nachtelijk archief (SEC EDGAR + Stooq, keyless) is nog niet beschikbaar - '+
     'daarom zijn de kolommen 12\u22121, Patroon, Boll, NR4, R. Vol en Volat. leeg voor het VS-universum. '+
-    'De eerste bake draait automatisch \u2019s nachts; daarna vullen deze kolommen zich zonder extra API-calls. '+
+    'De eerste bake draait automatisch \u2019s nachts; je kunt de workflow ook nu zelf starten: '+
+    '<a href="https://github.com/Conrard444/screener/actions/workflows/archief.yml" target="_blank" rel="noopener">Actions \u2192 Sleutelloos archief \u2192 Run workflow</a> '+
+    '(daarna \u00e9\u00e9n keer de pagina herladen). Daarna vullen deze kolommen zich zonder extra API-calls. '+
     'Europese aandelen halen hun signalen rechtstreeks uit Eulerpool en hebben dit archief niet nodig.</div>';
 }
 
@@ -8252,7 +8299,7 @@ if($('exchange'))$('exchange').addEventListener('change',function(){
   if(warn){ setStatus($('status'),'\u26a0\ufe0f '+warn,true); }
   else if($('status').className.indexOf("err")>-1){ setStatus($('status'),null,false); }
 });
-if($('colPreset'))$('colPreset').onchange=applyColumnPreset;
+if($('colPreset'))$('colPreset').onchange=function(){applyColumnPreset();if(typeof LAATSTE_ROWS!=="undefined"&&LAATSTE_ROWS&&typeof verbergLegeKolommen==="function")verbergLegeKolommen(LAATSTE_ROWS);};
 // inklapbare detailfilters: voorkeur blijft bewaard tussen bezoeken
 if($('filterToggle')&&$('filterDetail')){
   var detailOpen=false;

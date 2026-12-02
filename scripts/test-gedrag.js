@@ -433,6 +433,18 @@ function main() {
     check("archief-hint blijft leeg zonder VS-aandelen (EU haalt signalen direct uit Eulerpool)",
       h4.el("archiefHint").innerHTML === "",
       h4.el("archiefHint").innerHTML);
+    ctx4.archiefHintTonen(null, [{ symbol: "AAPL", market: "US" }]);
+    check("archief-hint linkt naar het Run-workflow-knopje op GitHub",
+      h4.el("archiefHint").innerHTML.indexOf("actions/workflows/archief.yml") > -1 &&
+      h4.el("archiefHint").innerHTML.indexOf("Run workflow") > -1,
+      h4.el("archiefHint").innerHTML);
+    check("kolomIsLeeg: alleen null/NaN/lege-waarden = leeg",
+      ctx4.kolomIsLeeg([{ nr4: null }, { nr4: NaN }, {}, { nr4: "" }], "nr4") === true);
+    check("kolomIsLeeg: \u00e9\u00e9n waarde = niet leeg (ook 0 telt)",
+      ctx4.kolomIsLeeg([{ nr4: null }, { nr4: 0 }, {}], "nr4") === false,
+      "kreeg " + ctx4.kolomIsLeeg([{ nr4: null }, { nr4: 0 }, {}], "nr4"));
+    check("verbergLegeKolommen kan zonder tabel-DOM (guard, geen crash)",
+      ctx4.verbergLegeKolommen([]) === undefined);
     check("kolomweergave 'kortetermijn' (swing) toont de trendfactoren, de beursdag-view de 1-3-dagsignalen",
       ctx4.COL_PRESETS.kortetermijn.indexOf("mom121") > -1 &&
       ctx4.COL_PRESETS.kortetermijn.indexOf("nr4") === -1 &&
