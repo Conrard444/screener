@@ -1394,7 +1394,7 @@ details[open] > summary{margin-bottom:4px}
       <summary style="font-weight:600">Tracking</summary>
       <div style="padding:8px 0 0"><details style="margin:16px 0 0">
       <summary class="sub-kop">Hoe accuratesse gemeten wordt</summary>
-      <p class="sub" style="margin-top:8px">Sla na elke screening een momentopname op; bij latere bezoeken vergelijkt de tool de toenmalige scores met het werkelijke koersverloop sindsdien. Accuratesse over korte perioden en weinig momentopnamen zegt weinig &mdash; toeval domineert. Pas na tientallen metingen over maanden ontstaat een enigszins betrouwbaar beeld, en zelfs dan blijft verleden geen garantie. Gebruik dit om te leren, niet om zekerheid te claimen.</p>
+      <p class="sub" style="margin-top:8px">Sla na elke screening een momentopname op; bij latere bezoeken vergelijkt de tool de toenmalige scores met het werkelijke koersverloop sindsdien. Naast de vier deelscores worden ook de subtabbladen uit Aanbevelingen (langetermijn en 1-3 dagen) herrekend uit de bewaarde kerndata en op accuratesse getoetst. Accuratesse over korte perioden en weinig momentopnamen zegt weinig &mdash; toeval domineert. Pas na tientallen metingen over maanden ontstaat een enigszins betrouwbaar beeld, en zelfs dan blijft verleden geen garantie. Gebruik dit om te leren, niet om zekerheid te claimen.</p>
     </details>
     </div>
   </details>
@@ -1906,6 +1906,8 @@ var KERNVELDEN=[
   'symbol','isin','name','ticker','queriedAs','sector','industry',
   // waardering
   'pe','peNorm','pb','peg','peVsHist',
+  // opwaarts potentieel (DCF-upside SecuritiesDB / verwacht rendement Eulerpool / P/E-historie)
+  'upside','expectedReturn','fairValue','upsideSource',
   // winstgevendheid en kwaliteit
   'roe','roce','margin','piotroski','altmanZ','roicSpread','aaqs',
   'profitContinuity','beneishFlag','beneishM','montierC',
@@ -4220,6 +4222,14 @@ function aanbevelingKortRijen(vrij){
     return {d:r.d,per:r.per,sig:sig,upRaw:pot.raw,gem:Math.round(som/telt)};
   }).filter(function(r){return !!r;})
     .sort(function(a,b){return (b.gem||0)-(a.gem||0);});
+}
+function aanbevelingSubKaarten(set){
+  var prof=scoreMetProfielen(set);
+  var alles={},lang={},kort={};
+  prof.forEach(function(r){ alles[r.d.symbol]=r.gem; });
+  aanbevelingLangRijen(prof).forEach(function(r){ lang[r.d.symbol]=r.gem; });
+  aanbevelingKortRijen(prof).forEach(function(r){ kort[r.d.symbol]=r.gem; });
+  return {alles:alles,lang:lang,kort:kort};
 }
 function renderAanbSub(){
   var la=AANBEVELING_LAATSTE;
@@ -9703,7 +9713,7 @@ function meetAccuratesse(){
   });
 }
 function berekenEnToonAccuratesse(snaps,prices){
-  var herrekenSets={},herrekenPeers={},herrekenSectorPeers={};
+  var herrekenSets={},herrekenPeers={},herrekenSectorPeers={},herrekenSub={};
   snaps.forEach(function(s){
     var bruikbaar=(s.items||[]).filter(function(it){ return herrekenbaarheid(it).niveau!=="geen"; });
     if(bruikbaar.length<3)return;
@@ -9712,6 +9722,7 @@ function berekenEnToonAccuratesse(snaps,prices){
     herrekenSets[s.ts]=bruikbaar;
     herrekenPeers[s.ts]=PEERS; herrekenSectorPeers[s.ts]=SECTOR_PEERS;
     SCORESET=vSet; PEERS=vPeers; SECTOR_PEERS=vSec;
+    herrekenSub[s.ts]=aanbevelingSubKaarten(bruikbaar);
   });
   var pairs=[];
   snaps.forEach(function(s){
@@ -9745,8 +9756,11 @@ function berekenEnToonAccuratesse(snaps,prices){
       var sc=totalScore(it),sm=momentumScore(it),sv=valuationScore(it),
           sg=growthScore(it),sq=qualityScore(it);
       var cComp=(typeof compounderScore==="function")?compounderScore(it):null;
+      var sub=herrekenSub[s.ts]||{};
+      var subLang=(sub.lang||{})[it.symbol], subKort=(sub.kort||{})[it.symbol];
       SCORESET=vSet; PEERS=vPeers; SECTOR_PEERS=vSec;
       pairs.push({score:sc,m:sm,v:sv,g:sg,q:(sq!=null?sq:50),ret:ret,comp:cComp,
+        lang:(subLang!=null?Math.round(subLang):null),kort:(subKort!=null?Math.round(subKort):null),
         sym:it.symbol,holdD:+leeftijdDagen.toFixed(0),
         herrekend:hr.niveau,snapTs:s.ts,sector:it.sector||null,mcap:it._mcap!=null?it._mcap:null,
         divYield:it.divYield,koersDeel:+koersRendement.toFixed(1),divDeel:+dividendDeel.toFixed(2),divBronMet:divBronMet,
@@ -9785,19 +9799,20 @@ function berekenEnToonAccuratesse(snaps,prices){
   }
   var cTot=corr(function(x){ return x.score; }),cM=corr(function(x){ return x.m; }),
       cV=corr(function(x){ return x.v; }),cG=corr(function(x){ return x.g; }),
-      cQ=corr(function(x){ return x.q; });
+      cQ=corr(function(x){ return x.q; }),
+      cLang=corr(function(x){ return x.lang; }),cKort=corr(function(x){ return x.kort; });
   tStat("Gemeten over "+pairs.length+" datapunten uit "+snaps.length+" momentopname(n).");
   renderKPIs(hiRet,loRet,cTot,pairs.length);
-  renderFactors(cM,cV,cG,cQ);
+  renderFactors(cM,cV,cG,cQ,cLang,cKort);
   renderScatter(pairs);
-  LAATSTE_METING=bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet);
+  LAATSTE_METING=bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet,cLang,cKort);
   var knop=$('analyseKnop');
   if(knop)knop.classList.remove("verborgen");
 }
 // Bundelt de meting in platte tekst voor analyse buiten de tool (bv. een AI-gesprek).
 // Bevat bewust ook de zwakke punten (aantal punten, periode, spreiding), want zonder
 // die context is elke conclusie over voorspellende kracht misleidend.
-function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
+function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet,cLang,cKort){
   var r=[];
   var oudste=Math.min.apply(null,snaps.map(function(s){ return s.ts; }));
   var dagen=Math.round((Date.now()-oudste)/86400000);
@@ -9895,6 +9910,8 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
   r.push(factorRegel("waardering","v",cV));
   r.push(factorRegel("groei","g",cG));
   r.push(factorRegel("kwaliteit","q",cQ));
+  r.push(factorRegel("langetermijn","lang",cLang==null?0:cLang));
+  r.push(factorRegel("1-3 dagen","kort",cKort==null?0:cKort));
   r.push("");
   var srt=pairs.slice().sort(function(a,b){ return a.score-b.score; });
   var q=Math.floor(srt.length/4);
@@ -9938,7 +9955,9 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
     ", waardering "+(corrOver('v')||0).toFixed(3)+
     ", groei "+(corrOver('g')||0).toFixed(3)+
     ", kwaliteit "+(corrOver('q')||0).toFixed(3)+
-    ", compounder "+((function(){ var v=corrOver('comp'); return v==null?"n.v.t.":v.toFixed(3); })()));
+    ", compounder "+((function(){ var v=corrOver('comp'); return v==null?"n.v.t.":v.toFixed(3); })())+
+    ", langetermijn "+((function(){ var v=corrOver('lang'); return v==null?"n.v.t.":v.toFixed(3); })())+
+    ", 1-3 dagen "+((function(){ var v=corrOver('kort'); return v==null?"n.v.t.":v.toFixed(3); })()));
   r.push("");
   var perSnapPairs={};
   pairs.forEach(function(p){ (perSnapPairs[p.snapTs]=perSnapPairs[p.snapTs]||[]).push(p); });
@@ -10061,7 +10080,7 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
     }
   }
   r.push("RUWE DATAPUNTEN");
-  r.push("  sym; score; mom; waard; groei; kwal; rend%; overrend%; dagen; sector; P/E; K/B; PEG; ROE; omzetgr; winstgr; Piotroski; AltmanZ; divYld%; valstrik; verrassing; verrConsist; bijst; ramSpreid; uitgifte; vol; maxTerug; comp");
+  r.push("  sym; score; mom; waard; groei; kwal; rend%; overrend%; dagen; sector; P/E; K/B; PEG; ROE; omzetgr; winstgr; Piotroski; AltmanZ; divYld%; valstrik; verrassing; verrConsist; bijst; ramSpreid; uitgifte; vol; maxTerug; comp; lang; kort");
   pairs.slice().sort(function(a,b){ return b.score-a.score; }).forEach(function(p){
     r.push("  "+[p.sym||"?",p.score,p.m,p.v,p.g,p.q,p.ret.toFixed(1),p.over.toFixed(1),
       p.holdD,p.sector||"?",
@@ -10071,7 +10090,7 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
       p.verrassing!=null?p.verrassing:"",p.verrassingConsistentie!=null?p.verrassingConsistentie:"",
       p.bijstelling!=null?p.bijstelling:"",p.ramingSpreiding!=null?p.ramingSpreiding:"",
       p.uitgifte!=null?p.uitgifte:"",p.vol!=null?p.vol:"",p.maxTerugval!=null?p.maxTerugval:"",
-      p.comp!=null?p.comp:""].join("; "));
+      p.comp!=null?p.comp:"",p.lang!=null?p.lang:"",p.kort!=null?p.kort:""].join("; "));
   });
   r.push("");
   r.push("VOORBEHOUD");
@@ -10117,7 +10136,7 @@ function renderKPIs(hiRet,loRet,cTot,n){
     cell("Verschil (spread)",(spread>=0?"+":"")+spread.toFixed(1)+"%","hoog minus laag \u2014 idealiter positief",spread)+
     cell("Correlatie score\u2194rendement",cTot.toFixed(2),"-1 t/m +1; "+verdict,cTot);
 }
-function renderFactors(cM,cV,cG,cQ){
+function renderFactors(cM,cV,cG,cQ,cLang,cKort){
   function bar(name,c){
     var pct=Math.min(100,Math.abs(c)*100);
     var col=c>=0?"var(--green)":"var(--red)";
@@ -10125,8 +10144,9 @@ function renderFactors(cM,cV,cG,cQ){
     return '<div class="factor-bar"><span class="fn">'+name+'</span><span class="ft"><i style="'+dir+';width:'+(pct/2)+'%;background:'+col+'"></i><span style="position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--line)"></span></span></div>';
   }
   $('factorWrap').innerHTML='<h3 style="font-family:\'Fraunces\',serif;font-size:20px;margin:24px 0 6px">Welke factor voorspelde het best?</h3>'+
-    '<p class="sub" style="margin-bottom:12px">Correlatie van elke factor met het werkelijke rendement (-1 t/m +1). Positief = die factor wees de goede kant op. Stuur hiermee je weging bij \u2014 maar wees voorzichtig: weinig data zegt weinig, en toets via Rapport kopi\u00ebren voordat je bijstelt.</p>'+
-    bar("Momentum",cM)+bar("Waardering",cV)+bar("Groei",cG)+bar("Kwaliteit",cQ!=null?cQ:0);
+    '<p class="sub" style="margin-bottom:12px">Correlatie van elke factor met het werkelijke rendement (-1 t/m +1). Positief = die factor wees de goede kant op. Stuur hiermee je weging bij \u2014 maar wees voorzichtig: weinig data zegt weinig, en toets via Rapport kopi\u00ebren voordat je bijstelt. De twee onderste balken zijn de subtabbladen uit Aanbevelingen (langetermijn en 1-3 dagen), herrekend uit dezelfde kerndata.</p>'+
+    bar("Momentum",cM)+bar("Waardering",cV)+bar("Groei",cG)+bar("Kwaliteit",cQ!=null?cQ:0)+
+    bar("Langetermijn",cLang||0)+bar("1-3 dagen",cKort||0);
 }
 function renderScatter(pairs){
   var W=640,H=320,P=44;

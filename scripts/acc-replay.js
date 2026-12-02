@@ -29,7 +29,8 @@ var VELD = {
   omzetgr: "revg", winstgr: "epsg", piotroski: "piotroski", altmanz: "altmanz",
   divyld: "div", dividend: "div", valstrik: "trap",
   verrassing: "verrassing", verrconsist: "verrconsist", bijst: "bijst",
-  ramspreid: "ramspreid", uitgifte: "uitgifte", vol: "vol", maxterug: "maxterug", comp: "comp"
+  ramspreid: "ramspreid", uitgifte: "uitgifte", vol: "vol", maxterug: "maxterug", comp: "comp",
+  lang: "lang", langetermijn: "lang", kort: "kort", "1-3d": "kort", "13d": "kort"
 };
 
 var KANDIDAAT_KOLOMMEN = [
@@ -40,7 +41,9 @@ var KANDIDAAT_KOLOMMEN = [
   ["uitgifte", "aandelenuitgifte"],
   ["vol", "volatiliteit"],
   ["maxterug", "max. terugval"],
-  ["comp", "compounder-profiel"]
+  ["comp", "compounder-profiel"],
+  ["lang", "langetermijn-subtab"],
+  ["kort", "1-3d-subtab"]
 ];
 
 function veldnaam(k) {
