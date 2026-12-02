@@ -399,6 +399,43 @@ function main() {
     check("reeksSignalen laat patronen weg bij reeksen zonder OHLC maar houdt Bollinger",
       (function () { var s = ctx4.reeksSignalen(reeks121.slice(0, 20).map(function (r) { return { t: r.t, c: r.c }; }));
         return s.patroon === undefined && s.bollZ != null; })());
+    var nr4reeks = reeks121.slice(0, -1).concat([{ t: reeks121[99].t, o: 199, h: 200, l: 199, c: 199, v: 1000 }]);
+    check("NR4: smalste bereik van de laatste 4 bars = 1",
+      ctx4.nr4Score(nr4reeks) === 1, "kreeg " + ctx4.nr4Score(nr4reeks));
+    check("NR4: gelijkblijvend bereik (geen compressie) = 0", ctx4.nr4Score(reeks121) === 0,
+      "kreeg " + ctx4.nr4Score(reeks121));
+    check("NR4: zonder hoog/laag of minder dan 4 bars = null",
+      ctx4.nr4Score([{ t: "2026-12-01", c: 10 }, { t: "2026-12-02", c: 11 }, { t: "2026-12-03", c: 12 }]) === null);
+    check("relatief volume: constant volume geeft \u00d71.0",
+      ctx4.rvolScore(reeks121) === 1, "kreeg " + ctx4.rvolScore(reeks121));
+    check("relatief volume: 3x het gemiddelde van de 20 dagen erv\u00f3\u00f3r = 3.0",
+      ctx4.rvolScore(reeks121.slice(0, -1).concat([{ t: reeks121[99].t, o: 199, h: 201, l: 198, c: 199, v: 3000 }])) === 3,
+      "kreeg " + ctx4.rvolScore(reeks121.slice(0, -1).concat([{ t: reeks121[99].t, o: 199, h: 201, l: 198, c: 199, v: 3000 }])));
+    check("relatief volume: zonder volumenulle = null, nooit invullen",
+      ctx4.rvolScore(reeks121.slice(0, 21).map(function (r) { return { t: r.t, c: r.c }; })) === null);
+    check("reeksSignalen neemt NR4 en relatief volume mee als kandidaat-velden",
+      (function () { var s = ctx4.reeksSignalen(reeks121); return s.nr4 === 0 && s.rvol === 1; })());
+    check("kolomweergave 'kortetermijn' toont de signaalkolommen",
+      ctx4.COL_PRESETS.kortetermijn.indexOf("mom121") > -1 &&
+      ctx4.COL_PRESETS.kortetermijn.indexOf("nr4") > -1 &&
+      ctx4.COL_PRESETS.kortetermijn.indexOf("rvol") > -1);
+    ctx4.marktbreedteBanner([
+      { symbol: "A", mom1m: 1 }, { symbol: "B", mom1m: 2 }, { symbol: "C", mom1m: 0.5 },
+      { symbol: "D", mom1m: -1 }, { symbol: "E", mom1m: -2 }
+    ]);
+    check("marktbreedte: 60% boven het eigen momentum toont regime opwaarts",
+      h4.el("breedteWrap").innerHTML.indexOf("opwaarts") > -1,
+      h4.el("breedteWrap").innerHTML);
+    ctx4.marktbreedteBanner([
+      { symbol: "A", mom1m: -1 }, { symbol: "B", mom1m: -2 }, { symbol: "C", mom1m: -0.5 },
+      { symbol: "D", mom1m: 1 }, { symbol: "E", mom1m: 2 }, { symbol: "F", mom1m: -3 }
+    ]);
+    check("marktbreedte: minder dan 40% stijgers toont regime defensief",
+      h4.el("breedteWrap").innerHTML.indexOf("defensief") > -1,
+      h4.el("breedteWrap").innerHTML);
+    ctx4.marktbreedteBanner([{ symbol: "A", mom1m: 1 }]);
+    check("marktbreedte: minder dan 5 aandelen met momentum = geen uitspraak (leeg)",
+      h4.el("breedteWrap").innerHTML === "");
     var gs = ctx4.greenblattScore(set[0], set);
     check("Greenblatt-profiel rangschikt binnen de set (0-100)", gs != null && gs >= 0 && gs <= 100, "kreeg " + gs);
     check("goedkoopste + beste kapitaalrendement scoort hoogst",
@@ -441,6 +478,9 @@ function main() {
       check("Stooq-bars vullen 12-1 momentum, patroon en Bollinger via dezelfde functies",
         rijen[0].mom121 === 71.6 && rijen[0].patroon != null && rijen[0].bollZ != null,
         "mom121=" + rijen[0].mom121 + " patroon=" + rijen[0].patroon + " bollZ=" + rijen[0].bollZ);
+      check("Stooq-bars vullen ook NR4 (geen compressie: 0) en relatief volume (\u00d71.0)",
+        rijen[0].nr4 === 0 && rijen[0].rvol === 1,
+        "nr4=" + rijen[0].nr4 + " rvol=" + rijen[0].rvol);
     }));
     var h6 = maakSandbox({ velden: {}, fetch: function () { return Promise.resolve({ ok: false }); } });
     reeks.push(h6.ctx.verrijkMetSleutelloos([{ symbol: "AAPL", pe: 10 }]).then(function (rijen) {
