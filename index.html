@@ -828,7 +828,8 @@ details[open] > summary{margin-bottom:4px}
         <option value="essentie">Kolommen: essentie</option>
         <option value="waardering">Kolommen: waardering</option>
         <option value="kwaliteit">Kolommen: kwaliteit</option>
-        <option value="kortetermijn">Kolommen: kortetermijn</option>
+        <option value="kortetermijn">Kolommen: kortetermijn (swing)</option>
+        <option value="beursdag">Kolommen: beursdag (1-3 dagen)</option>
         <option value="alles" selected>Kolommen: alles</option>
       </select>
       <button class="btn-go" id="run" aria-label="Voer screening uit">Screenen</button>
@@ -911,11 +912,11 @@ details[open] > summary{margin-bottom:4px}
           <th data-k="price" title="De huidige aandelenkoers. Op de gratis databron is dit meestal de slotkoers van de vorige handelsdag, niet realtime.">Koers<span class="q">?</span></th>
           <th data-k="chg" title="Hoeveel de koers vandaag is veranderd, in procent. Groen = gestegen, rood = gedaald.">&Delta; Dag<span class="q">?</span></th>
           <th data-k="mom" title="Momentum over circa 1 maand: hoe ver de koers boven of onder het gemiddelde van de laatste 50 handelsdagen ligt. Positief = stijgende trend, negatief = dalende trend.">Mom. 1M<span class="q">?</span></th>
-          <th data-k="mom121" title="12-1 momentum (Jegadeesh & Titman 1993): rendement over \u00f9 12 maanden met de laatste 30 dagen overgeslagen. Sterkst gedocumenteerde momentum-factor, maar traag: relevante horizon is maanden. Kandidaat-factor buiten de weging.">12\u22121<span class="q">?</span></th>
-          <th data-k="patroon" title="Candlestick-patroon op de laatste bars (50 = geen patroon, bullish engulfing/hammer +25, bearish engulfing -25). Kandidaat-factor buiten de weging.">Patroon<span class="q">?</span></th>
-          <th data-k="bollZ" title="Bollinger-positie: slotkoers t.o.v. het 20-daagse gemiddelde in 2\u03c3-eenheden. Onder -1 = oververkocht, boven +1 = overrekocht - zelfde omkeerhypothese als RSI, maar uit eigen koersen. Kandidaat-factor buiten de weging.">Boll<span class="q">?</span></th>
-          <th data-k="nr4" title="NR4 (Crabel): de laatste handelsdag had het kleinste hoog-laag-bereik van de laatste 4 dagen - compressie die vaak aan een uitbraak voorafgaat, zonder richting. Kandidaat-factor buiten de weging.">NR4<span class="q">?</span></th>
-          <th data-k="rvol" title="Relatief volume: volume van de laatste dag t.o.v. het gemiddelde van de 20 dagen erv\u00f3\u00f3r. >2 = opvallende volumetoename, de volumekant van vroegtijdige uitbraak-detectie. Kandidaat-factor buiten de weging.">R. Vol<span class="q">?</span></th>
+          <th data-k="mom121" title="12-1 momentum (Jegadeesh & Titman 1993): rendement over \u00f9 12 maanden met de laatste 30 dagen overgeslagen. Sterkst gedocumenteerde momentum-factor, maar traag: relevante horizon is maanden (swing, geen beursdag-handel). Kandidaat-factor buiten de weging.">12\u22121<span class="q">?</span></th>
+          <th data-k="patroon" title="Candlestick-patroon op de laatste bars (50 = geen patroon, bullish engulfing/hammer +25, bearish engulfing -25). Relevante horizon: 1-3 beursdagen. Kandidaat-factor buiten de weging.">Patroon<span class="q">?</span></th>
+          <th data-k="bollZ" title="Bollinger-positie: slotkoers t.o.v. het 20-daagse gemiddelde in 2\u03c3-eenheden. Onder -1 = oververkocht, boven +1 = overrekocht - zelfde omkeerhypothese als RSI, maar uit eigen koersen. Relevante horizon: dagen tot enkele weken. Kandidaat-factor buiten de weging.">Boll<span class="q">?</span></th>
+          <th data-k="nr4" title="NR4 (Crabel): de laatste handelsdag had het kleinste hoog-laag-bereik van de laatste 4 dagen - compressie die vaak aan een uitbraak voorafgaat, zonder richting. Relevante horizon: 1-3 beursdagen. Kandidaat-factor buiten de weging.">NR4<span class="q">?</span></th>
+          <th data-k="rvol" title="Relatief volume: volume van de laatste dag t.o.v. het gemiddelde van de 20 dagen erv\u00f3\u00f3r. >2 = opvallende volumetoename, de volumekant van vroegtijdige uitbraak-detectie. Relevante horizon: 1-3 beursdagen. Kandidaat-factor buiten de weging.">R. Vol<span class="q">?</span></th>
           <th data-k="dd" title="Daling vanaf de hoogste koers van de afgelopen 52 weken, in procent. Een diepe daling kan een overdreven (macro-gedreven) afstraffing zijn óf een terecht signaal. Het label eronder vergelijkt met het sectorgemiddelde: 'met sector mee' wijst op een brede (macro) beweging, 'eigen probleem?' betekent dat dit aandeel veel harder viel dan sectorgenoten — dan weet de markt mogelijk iets bedrijfsspecifieks.">V.a. top<span class="q">?</span></th>
           <th data-k="vol" title="Jaarlijkse koersvolatiliteit, berekend uit de dagelijkse koersbewegingen v&oacute;&oacute;r dit moment (dus niet over de houdperiode). In de accuratessemeting presteerde de laagst volatiele kwintiel duidelijk het best (correlatie -0,41 met overrendement): de laag-vol anomalie. Het label eronder vergelijkt met de mediaan van de getoonde set.">Volat.<span class="q">?</span></th>
           <th data-k="pe" title="Koers/winst-verhouding (Price/Earnings). Hoeveel je betaalt per euro winst. Lager = goedkoper gewaardeerd. Bv. 15 betekent: 15x de jaarwinst. Erg hoog kan duur of sterk groeiverwachting betekenen.">P/E<span class="q">?</span></th>
@@ -948,7 +949,8 @@ details[open] > summary{margin-bottom:4px}
     <span class="trap warn">via ETF</span> (zit als grote positie in een fonds dat je hebt) of <span class="trap">sector</span> (je hebt er al meerdere in deze sector).
     Met het Type-filter kun je alles wat je al hebt in &eacute;&eacute;n klik verbergen.<br>
     <b>Compounder-profiel:</b> niet langer als kolom zichtbaar. De accuratessemeting (24-11-2026: Pearson -0,057, Spearman -0,304 over 205 datapunten) liet geen verband zien met overrendement \u2014 uitgerekend de grootste dalers van de periode scoorden er hoog op, doordat het profiel betaalbare kwaliteit op papier beloont maar geen bescherming biedt tegen te hoge marktverwachtingen. De factor blijft door de <b>Meet accuratesse</b>-knop als kandidaat gemeten: keert er ooit een consistent verband terug, dan verdient hij opnieuw een plek in de tabellen. Achterliggende idee (rendement-op-rendement) blijft academisch onderbouwd: waardecreatie per jaar (ROIC boven de kapitaalkost), herbeleggingsruimte (wat niet wordt uitgekeerd kan tegen het eigen rendement compounden) en persistentie (10-jaars winstcontinuiteit; Nissim &amp; Penman 2001).<br>
-    <b>Belangrijk:</b> ook gedocumenteerde factoren zijn historische gemiddelden met lange periodes van tegenwind &mdash; geen voorspelling. De score rangschikt aandelen op publieke cijfers die de markt al kent; het blijft een onderzoeksfilter, geen koopsignaal.
+    <b>Belangrijk:</b> ook gedocumenteerde factoren zijn historische gemiddelden met lange periodes van tegenwind &mdash; geen voorspelling. De score rangschikt aandelen op publieke cijfers die de markt al kent; het blijft een onderzoeksfilter, geen koopsignaal.<br>
+    <b>Horizononderscheid kortetermijn:</b> <b>swing</b> (weken tot maanden) = 12-1 momentum en 1-maandsmomentum - trendfactoren; <b>beursdag</b> (1-3 beursdagen) = patronen, Bollinger, NR4 en relatief volume - omkeer- en uitbraaksignalen. Kies de weergave hierboven. Eerlijke noot: dit is <b>geen daghandel-tool</b>. Alle data zijn dagelijkse slotkoersen van gratis bronnen: intraday-verloop, openinggaps, orderboek en realtime executie zitten er niet in. Wie binnen \u00e9\u00e9n beursdag in- en uitstapt, handelt op informatie die deze tabel niet bevat.
   </p>
 
   
@@ -2879,7 +2881,11 @@ var COL_PRESETS={
   essentie:  ["symbol","sector","price","chg","score"],
   waardering:["symbol","price","pe","peg","pb","divYield","dd","upside","score"],
   kwaliteit: ["symbol","sector","divYield","revG","epsG","tempo","qual","trap","score"],
-  kortetermijn:["symbol","sector","price","chg","mom","mom121","patroon","bollZ","nr4","rvol","score"],
+  // horizononderscheid binnen de kortetermijn: swing = trendfactoren die op weken tot maanden spelen
+  // (12-1 momentum, 1-maandsmomentum); beursdag = omkeer- en uitbraaksignalen die op 1-3 beursdagen
+  // spelen (patronen, Bollinger, NR4, relatief volume). Dagelijkse slotkoersen, geen intraday.
+  kortetermijn:["symbol","sector","price","chg","mom","mom121","bollZ","score"],
+  beursdag:   ["symbol","sector","price","chg","patroon","bollZ","nr4","rvol","score"],
   alles:     null
 };
 function applyColumnPreset(containerSel,presetKey){

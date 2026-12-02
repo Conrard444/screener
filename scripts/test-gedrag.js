@@ -415,10 +415,13 @@ function main() {
       ctx4.rvolScore(reeks121.slice(0, 21).map(function (r) { return { t: r.t, c: r.c }; })) === null);
     check("reeksSignalen neemt NR4 en relatief volume mee als kandidaat-velden",
       (function () { var s = ctx4.reeksSignalen(reeks121); return s.nr4 === 0 && s.rvol === 1; })());
-    check("kolomweergave 'kortetermijn' toont de signaalkolommen",
+    check("kolomweergave 'kortetermijn' (swing) toont de trendfactoren, de beursdag-view de 1-3-dagsignalen",
       ctx4.COL_PRESETS.kortetermijn.indexOf("mom121") > -1 &&
-      ctx4.COL_PRESETS.kortetermijn.indexOf("nr4") > -1 &&
-      ctx4.COL_PRESETS.kortetermijn.indexOf("rvol") > -1);
+      ctx4.COL_PRESETS.kortetermijn.indexOf("nr4") === -1 &&
+      ctx4.COL_PRESETS.beursdag.indexOf("nr4") > -1 &&
+      ctx4.COL_PRESETS.beursdag.indexOf("rvol") > -1 &&
+      ctx4.COL_PRESETS.beursdag.indexOf("patroon") > -1 &&
+      ctx4.COL_PRESETS.beursdag.indexOf("mom121") === -1);
     ctx4.marktbreedteBanner([
       { symbol: "A", mom1m: 1 }, { symbol: "B", mom1m: 2 }, { symbol: "C", mom1m: 0.5 },
       { symbol: "D", mom1m: -1 }, { symbol: "E", mom1m: -2 }
