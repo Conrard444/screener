@@ -4085,6 +4085,9 @@ function aanbevelingsVerzameling(){
 function renderAanbevelingen(){
   var st=$('aanbStatus');
   if(!st)return;
+  // het archief eerst uit de opslag halen (asynchroon): de unie belooft ook data van
+  // eerdere sessies, dus niet rekenen op wat er toevallig al in het geheugen zit
+  return archiefLaden().then(function(){
   var verz=aanbevelingsVerzameling();
   var bronMap={};
   verz.rijen.forEach(function(p){bronMap[aanbevelingSleutel(p.d)]=p;});
@@ -4215,6 +4218,7 @@ function renderAanbevelingen(){
     '<div class="muted-klein" style="margin-top:6px">Posities die je al bezit zijn weggelaten'+
     (vrij.length<alle.length?' ('+(alle.length-vrij.length)+' van '+alle.length+' gescreende effecten al in bezit)':'')+
     '. Profielscores lopen via dezelfde scoreketens (incl. volatiliteits- en val-trap-korting) als de screener; "Robuust" is het gemiddelde profielscore. Let op: bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.</div>';
+  });
 }
 
 // ---- Sorteerbare tabellen: één module voor screener, ETF en portefeuille ----
@@ -7120,6 +7124,13 @@ loadLastRun('etfs').then(function(run){
     ' \u00b7 <span style="opacity:.7">geen API-calls verbruikt.</span>';
 });
 $('etfStatus').innerHTML='Kies een selectie en klik <b>Vergelijk ETF\'s</b>. VS-fondsen via SecuritiesDB (geen sleutel nodig), Europese via Eulerpool.';
+// Het opgeslagen archief bij het opstarten laden. Zonder deze aanroep bleef ARCHIEF leeg
+// na een herlaad: de teller in het universum-select stond op (0), de ARCHIEF-modus toonde
+// pas iets na een verse screening in dezelfde sessie, en de aanbevelingen-unie miste alle
+// effecten van eerdere sessies. archiefLaden() bestond al, maar werd nergens aangeroepen -
+// een stille bug uit de oorspronkelijke upload, nu zichtbaar geworden door de
+// aanbevelingen-over-archief.
+archiefLaden();
 renderEtf();
 function pfSync(){ if(PORTFOLIOS[ACTIEVE_PF])PORTFOLIOS[ACTIEVE_PF].posities=PORTFOLIO; }
 function pfWissel(id){
