@@ -21,6 +21,13 @@ if [ -f scripts/check-sections.js ] && command -v node >/dev/null 2>&1; then
   done
 fi
 
+# Bereikbaarheidscontrole: elke top-level functie moet een aanroeper of verwijzing hebben.
+# Ving eerder: archiefLaden() zonder aanroeper (archief verdween bij herlaad) en vier
+# laadfunkties van bewaarde data (ISIN-cache, call-log, ETF-aliassen, notities).
+if [ -f scripts/check-dode-code.js ] && command -v node >/dev/null 2>&1; then
+  node scripts/check-dode-code.js || FAIL=1
+fi
+
 # Gedrags- en logische tests: laden de echte paginacode met stubs en toetsen de
 # ketens die statisch niet te controleren zijn (screening-trechter, cloud-merge van
 # portefeuilles, score-invarianten, archiefopslag, weergave-robuustheid).

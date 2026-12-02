@@ -1572,10 +1572,6 @@ function foutClassificeer(e){
   var alg={soort:"onbekend",kort:null,uitleg:"Een onverwachte fout \u2014 geen bekend patroon.",actie:"Probeer het opnieuw; blijft hij komen, kijk dan in de browserconsole (F12) voor het volledige detail."};
   return {soort:alg,raw:f};
 }
-function foutKort(e){
-  var c=foutClassificeer(e);
-  return c.soort.kort||c.raw.msg.slice(0,90);
-}
 // volledige, gedocumenteerde fout voor de frontend: wat/waarom/actie
 function foutVolledig(e){
   var c=foutClassificeer(e);
@@ -7166,6 +7162,12 @@ $('etfStatus').innerHTML='Kies een selectie en klik <b>Vergelijk ETF\'s</b>. VS-
 // een stille bug uit de oorspronkelijke upload, nu zichtbaar geworden door de
 // aanbevelingen-over-archief.
 archiefLaden();
+// zelfde foutenklasse, door de nieuwe bereikbaarheidscheck blootgelegd: de laadfunkties
+// bestonden maar hadden geen aanroeper, dus hun bewaarde data ging bij elke herlaad verloren
+loadIsinCache();      // ISIN-lookups: zonder lading kost elke herlaad opnieuw \u00e9\u00e9n Finnhub-call per aandeel
+loadCallLog();        // call-teller: zonder lading reset de quota-balk bij elke herlaad en onder telde hij
+loadAliases();        // ETF-aliassen: zonder lading verdwijnt de leer-op-ontdekte noteringen
+notitiesLaden();      // effectnotities: zonder cloud-login verdwenen je notities bij elke herlaad
 renderEtf();
 function pfSync(){ if(PORTFOLIOS[ACTIEVE_PF])PORTFOLIOS[ACTIEVE_PF].posities=PORTFOLIO; }
 function pfWissel(id){
@@ -10261,7 +10263,6 @@ function cloudSchrijf(lading, naam){
   CLOUD_WACHTRIJ=taak.catch(function(){});
   return taak;
 }
-function cloudDoc(){ return FB.db.collection("users").doc(FB.user.uid); }
 (function initFirebase(){
   if(typeof firebase==="undefined"||!window.FIREBASE_CONFIG){
     syncMsg("\u2601\ufe0f Cloud-sync niet beschikbaar (Firebase niet geladen \u2014 werkt alleen op de online versie).");

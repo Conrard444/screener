@@ -449,6 +449,26 @@ function main() {
     }));
   })();
 
+  // ---- laadfunkties van bewaarde data: opslag -> geheugen (de archiefLaden-foutenklasse) ----
+  (function () {
+    console.log("\n[Laadfunkties: ISIN-cache, call-log, ETF-aliassen, effectnotities]");
+    var hl = maakSandbox({ velden: {}, fetch: maakFetch([]) });
+    var cx = hl.ctx;
+    reeks.push((function () {
+      cx.localStorage.setItem("kompas_isinCache", JSON.stringify({ "NL0010273215": "ASML.AS" }));
+      cx.localStorage.setItem("kompas_callLog", JSON.stringify({ finnhub: { day: "1999-01-01", dayCount: 42 } }));
+      cx.localStorage.setItem("kompas_etfAliases", JSON.stringify({ "ZZZZ.L": "IE00TEST0000" }));
+      cx.localStorage.setItem("kompas_effectNotities", JSON.stringify({ "ASML.AS": { tekst: "test", ts: 1 } }));
+      return Promise.all([cx.loadIsinCache(), cx.loadCallLog(), cx.loadAliases(), cx.notitiesLaden()]).then(function () {
+        check("ISIN-cache laadt uit de opslag (scheelt herlaad-calls)", cx.ISIN_CACHE["NL0010273215"] === "ASML.AS");
+        check("call-log laadt uit de opslag en de dag-teller reset op een nieuwe dag",
+          cx.CALL_LOG.finnhub && cx.CALL_LOG.finnhub.dayCount === 0, JSON.stringify(cx.CALL_LOG.finnhub));
+        check("nieuwe ETF-aliassen laden uit de opslag", cx.EULER_ETF_ALIASES["ZZZZ.L"] === "IE00TEST0000");
+        check("effectnotities laden uit de opslag", cx.EFFECT_NOTITIES["ASML.AS"] && cx.EFFECT_NOTITIES["ASML.AS"].tekst === "test");
+      });
+    })());
+  })();
+
   return Promise.all(reeks).then(function () {
     process.exit(teller.rapport("Gedragstest") ? 1 : 0);
   });

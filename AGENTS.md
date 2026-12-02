@@ -110,6 +110,36 @@ direct als statische pagina (GitHub Pages).
 11. **Commits**: direct naar `main` is de convention van de eigenaar. Push altijd
    na de commit. Commit-berichten in het Nederlands, beschrijf wat + waarom.
 
+12. **Bereikbaarheid: geen dode code** (ingevoerd na twee storingen die maanden
+   onopgemerkt bleven: `archiefLaden()` had geen enkele aanroeper, en vier laadfunkties
+   van bewaarde data evenmin — de "laatst opgehaalde data" verscheen daardoor nooit
+   na een herlaad).
+   - `scripts/check-dode-code.js` (draait mee in `check-all.sh`) vlagt elke top-level
+     functie zonder aanroeper of verwijzing. Bij falen: voeg een aanroeper toe, verwijder
+     de functie, of zet hem met reden in de `ALLOWLIJST` van dat script — "misschien later
+     handig" is geen reden.
+   - Elke functie die bewaarde data laadt (`load*`/`*Laden`) moet bij het opstarten
+     aangeroepen worden, op \u00e9\u00e9n verzamelpunt bij de overige boot-aanroepen. Opslaan
+     zonder laden = data die bij elke herlaad verdwijnt.
+   - `$('id')`-referenties naar id's die niet in de HTML bestaan v\u00e0\u00f3\u00f3r commit
+   oplossen of bewaken (`if($('x'))`): de structuurcheck waarschuwt er al voor, en de
+   demo-hook-storing leerde dat die waarschuwingen blijven staan tot iemand ze leest.
+
+13. **Namen zijn API**: hernoem nooit een functie zonder over `index.html` \u00e9n
+   `scripts/*.js` te greppen. De `reekSignalen`-typo (definitie met `reeks`, aanroepen
+   zonder) compileerde vlekkeloos en brak pas op het tabblad. Dezelfde check geldt
+   omgekeerd: een test die `ctx.foo` aanroept moet eerst verifi\u00ebren dat `foo` bestaat.
+
+14. **Asynchrone renders**: wacht een renderfunctie op een belofte (opslag, fetch),
+   dan retourneert hij die belofte \u00e9n wachten de gedragstesten erop (belofteketen,
+   geen synchrone assertions direct na de aanroep — de archief-opstart-fix maakte
+   `renderAanbevelingen` async en de hele testketen moest volgen).
+
+15. **PR-hygi\u00e9ne**: draft-PR's niet laten verwateren. V\u00f3\u00f3r review: sync met `main`
+   (merge main in de branch, controles draaien), dan pas "ready for review". Twee
+   maanden oude drafts (#2, #3) kostten uiteindelijk meer werk om te revalideren dan
+   hun oorspronkelijke inhoud waard was.
+
 ## Werkwijze bij een bugmelding van de eigenaar
 
 1. Reproduceer de oorzaak in de code (lees eerst, gok niet).
@@ -125,6 +155,7 @@ direct als statische pagina (GitHub Pages).
 | `scripts/extract-and-check.js` | extraheert `<script>` blokken en valideert met `new Function()` |
 | `scripts/check-structure.js` | tag-nesting, IIFE-balans, ID-referenties in HTML |
 | `scripts/check-sections.js` | per-sectie syntax + verplichte ankerblokken |
+| `scripts/check-dode-code.js` | bereikbaarheid: elke top-level functie moet een aanroeper of verwijzing hebben (dode-code-detector, Allowlijst met reden) |
 | `scripts/gen-section-index.js` | drukt de sectie-index af (regelnummers per sectie) — naslag en sync-check met de inhoudsopgave |
 | `scripts/test-harnas.js` | gedeeld harnas: laadt de echte paginacode in een vm met DOM-, opslag- en fetchstubs |
 | `scripts/test-gedrag.js` | ketentests: screening-trechter (S&P 500) en cloud-merge van portefeuilles |
