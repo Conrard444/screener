@@ -1,0 +1,39 @@
+name: Sleutelloos archief (SEC EDGAR + FinanceDatabase)
+
+# Bakt elke nacht data/sleutelloos-archief.json: twee fiscale jaren ruwe
+# balans-/cashflowposten per VS-ticker uit SEC EDGAR (publiek domein, geen
+# sleutel) en naam/sector/land/ISIN uit FinanceDatabase (MIT). De app laadt
+# dit bestand als aanvulling op de reguliere API-sockets - het is geen
+# vervanging. Last-good: faalt een hele bron, dan schrijft het script niets
+# (exit 1) en blijft de vorige versie staan.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bakken:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Zelftest van het bak-script
+        run: node scripts/maal-archief.js --zelftest
+      - name: Archief bakken (schrijft alleen bij volledig succes)
+        run: node scripts/maal-archief.js
+      - name: Publiceren alleen bij wijziging
+        run: |
+          git config user.name "archief-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/sleutelloos-archief.json
+          if git diff --cached --quiet; then
+            echo "Geen wijzigingen - vorige archief blijft staan."
+          else
+            git commit -m "Nightly archief: SEC EDGAR-fundamenten + FinanceDatabase-verrijking (${{ github.run_number }})"
+            git push
+          fi

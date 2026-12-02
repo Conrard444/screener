@@ -201,6 +201,52 @@ var VELD={
       }
       return "Verwacht rendement volgens de databron \u00b7 modeluitkomst, geen voorspelling";
     }
+  },
+  groeiTempo:{
+    label:"Groei-tempo",
+    waarde:function(d){
+      if(!d)return null;
+      if(d.epsG5Y!=null)return {v:d.epsG5Y,bron:"gerealiseerde winstgroei, 5-jaars gemiddelde (Eulerpool)"};
+      if(d.epsG!=null)return {v:d.epsG,bron:"gerealiseerde winstgroei (Eulerpool 3-jaars, Finnhub jaar-op-jaar)"};
+      if(d.impliedGrowth!=null)return {v:d.impliedGrowth,bron:"ingeprijste winstgroei volgens de markt (DCF, SecuritiesDB)",impl:true};
+      return null;
+    },
+    verdubbeling:function(w){
+      if(!w||w.v==null||isNaN(w.v))return null;
+      if(w.v>0.5)return Math.round(70/w.v);
+      if(w.v<-0.5)return -Math.round(70/Math.abs(w.v));
+      return 0;
+    },
+    tekst:function(d){
+      var w=this.waarde(d),j=this.verdubbeling(w);
+      if(j==null)return "\u2014";
+      if(j>0)return "\u00d72 in "+j+" j";
+      if(j<0)return "\u00bd in "+(-j)+" j";
+      return "stagnatie";
+    },
+    kleur:function(d){
+      var w=this.waarde(d);
+      if(!w)return "";
+      return w.v>=7?"pos":(w.v<0?"neg":"");
+    },
+    uitleg:function(d){
+      var w=this.waarde(d);
+      if(!w)return "";
+      var j=this.verdubbeling(w);
+      var t="Winstgroei "+(w.v>0?"+":"")+w.v+"% per jaar ("+w.bron+"). "+
+        "Vuistregel van 70: bij dit tempo "+
+        (j>0?"verdubbelt de winst in ongeveer "+j+" jaar":
+         j<0?"halveert de winst in ongeveer "+(-j)+" jaar":
+         "staat de winst stil: geen verdubbeling op termijn")+".";
+      if(d.impliedGrowth!=null&&!w.impl)
+        t+=" De markt prijst "+d.impliedGrowth+"% per jaar in "+
+           (d.impliedGrowth>w.v?"\u2014 meer dan er gerealiseerd werd":"\u2014 minder dan er gerealiseerd werd")+".";
+      if(d.divYield!=null)
+        t+=" Plus een dividendrendement van "+d.divYield+"% geeft een ruwe indicatie van het totaalrendement.";
+      t+" Let op: de totaalscore weegt kwaliteit en waardering zwaarder dan groei \u2014 een traag groeiend " +
+        "kwaliteitsaandeel kan hoog scoren op kracht en prijs terwijl het tempo laag is. Deze kolom maakt dat onderscheid zichtbaar.";
+      return t;
+    }
   }
 };
 
@@ -219,6 +265,7 @@ function archiefSleutel(d){
 }
 function archiefBewaar(soort,records){
   if(!records)return;
+  if(!ARCHIEF[soort])ARCHIEF[soort]={};
   var lijst=Array.isArray(records)?records:[records];
   var nu=Date.now(), n=0;
   lijst.forEach(function(d){
@@ -242,7 +289,7 @@ function archiefOpslaan(){
   try{
     // ruim op bij overmaat: oudste eerst, zodat de opslaglimiet niet wordt geraakt
     ["aandelen","etfs"].forEach(function(s){
-      var k=Object.keys(ARCHIEF[s]);
+      var k=Object.keys(ARCHIEF[s]||{});
       if(k.length>600){
         k.sort(function(a,b){return (ARCHIEF[s][a]._opgehaald||0)-(ARCHIEF[s][b]._opgehaald||0);});
         k.slice(0,k.length-600).forEach(function(x){ delete ARCHIEF[s][x]; });
@@ -256,7 +303,11 @@ function archiefLaden(){
     if(r&&r.value){
       try{
         var d=JSON.parse(r.value);
-        if(d&&d.aandelen)ARCHIEF=d;
+        if(d&&d.aandelen){
+          ARCHIEF=d;
+          if(!ARCHIEF.aandelen)ARCHIEF.aandelen={};
+          if(!ARCHIEF.etfs)ARCHIEF.etfs={};
+        }
       }catch(e){}
     }
     archiefTellerBijwerken();
@@ -419,7 +470,6 @@ var OPHAALPOOL={
         var msg=(err&&(err.msg||err.message))||"";
         if(poging===0&&opties.throttle&&/429|rate limit|too many/i.test(msg)){
           return self.aftellen(61,"Snelheidslimiet geraakt",opties.status).then(function(){
-            self.reset();
             return probeer(item,1);
           });
         }
@@ -449,6 +499,28 @@ var OPHAALPOOL={
       return {geslaagd:geslaagd,mislukt:mislukt,gestopt:gestopt};
     });
   }
+};
+
+// ---- Koerscache voor de vooranalyse ----
+// De vooranalyse deed bij elke run 1 call per aandeel, ook als dezelfde screening
+// een minuut eerder al gelopen had. Een koers van enkele minuten oud is voor het
+// rangschikken op dagverandering bruikbaar; de volledige analyse haalt de koers
+// bewust vers op (zie de datacache verderop). Deze cache leeft in het geheugen:
+// na een herlaadbeurt is hij leeg, wat precies goed is - dan zijn de koersen echt vers.
+var KOERSCACHE={
+  TTL:10*60*1000,
+  d:{},
+  sleutel:function(s){ return String(s||"").toUpperCase(); },
+  get:function(s){
+    var e=this.d[this.sleutel(s)];
+    if(!e||Date.now()-e.ts>this.TTL)return null;
+    return {symbol:e.symbol,price:e.price,chg:e.chg,dd:e.dd};
+  },
+  put:function(q){
+    if(!q||!q.symbol)return;
+    this.d[this.sleutel(q.symbol)]={ts:Date.now(),symbol:q.symbol,price:q.price,chg:q.chg,dd:q.dd};
+  },
+  reset:function(){ this.d={}; }
 };
 
 
@@ -546,6 +618,12 @@ var OPHAALPOOL={
   th.l,td.l{text-align:left}
   tbody tr{transition:background 0.15s ease}
   tbody tr:hover{background:var(--panel-2)}
+  /* Kolomkoppen blijven zichtbaar zodra een tabel lang genoeg is om door te scrollen.
+     Sticky werkt binnen het scroll-container van de panel-card; korte tabellen merken er niets van. */
+  .panel-card thead th{position:sticky;top:0;z-index:3;background:var(--panel);box-shadow:0 1px 0 var(--line)}
+  /* Lange tabellen (screener, ETF, portefeuille) scrollen in een vast venster, zodat de
+     kop en de rest van de pagina in beeld blijven. */
+  .tabel-scroll{max-height:74vh;overflow:auto}
   .tk{font-family:'IBM Plex Mono';font-weight:600;font-size:14px}
   .nm{color:var(--muted);font-size:10px;display:block;margin-top:1px;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mkt{display:inline-block;font-size:9.5px;padding:2px 6px;border-radius:4px;font-family:'IBM Plex Mono';letter-spacing:.05em;margin-left:6px;vertical-align:middle}
@@ -710,6 +788,7 @@ details[open] > summary{margin-bottom:4px}
   <div class="tabs">
     <button class="tab active" data-tab="portfolio">Portefeuille</button>
     <button class="tab" data-tab="screener">Aandelen</button>
+    <button class="tab" data-tab="aanbevelingen">Aanbevelingen</button>
     <button class="tab" data-tab="etf">ETF's</button>
     <button class="tab" data-tab="nieuws">Nieuws</button>
     <button class="tab" data-tab="tracking">Tracking</button>
@@ -817,9 +896,10 @@ details[open] > summary{margin-bottom:4px}
   <div class="status" id="status"></div>
 
   <div id="holdingsNote"></div>
+  <div id="scoreVerdelingWrap"></div>
   <div id="dailyDiffWrap"></div>
   <div class="scrollhint">&#8596; veeg horizontaal om alle kolommen te zien</div>
-  <div class="panel-card">
+  <div class="panel-card tabel-scroll">
     <table>
       <thead>
         <tr>
@@ -830,16 +910,19 @@ details[open] > summary{margin-bottom:4px}
           <th data-k="chg" title="Hoeveel de koers vandaag is veranderd, in procent. Groen = gestegen, rood = gedaald.">&Delta; Dag<span class="q">?</span></th>
           <th data-k="mom" title="Momentum over circa 1 maand: hoe ver de koers boven of onder het gemiddelde van de laatste 50 handelsdagen ligt. Positief = stijgende trend, negatief = dalende trend.">Mom. 1M<span class="q">?</span></th>
           <th data-k="dd" title="Daling vanaf de hoogste koers van de afgelopen 52 weken, in procent. Een diepe daling kan een overdreven (macro-gedreven) afstraffing zijn óf een terecht signaal. Het label eronder vergelijkt met het sectorgemiddelde: 'met sector mee' wijst op een brede (macro) beweging, 'eigen probleem?' betekent dat dit aandeel veel harder viel dan sectorgenoten — dan weet de markt mogelijk iets bedrijfsspecifieks.">V.a. top<span class="q">?</span></th>
+          <th data-k="vol" title="Jaarlijkse koersvolatiliteit, berekend uit de dagelijkse koersbewegingen v&oacute;&oacute;r dit moment (dus niet over de houdperiode). In de accuratessemeting presteerde de laagst volatiele kwintiel duidelijk het best (correlatie -0,41 met overrendement): de laag-vol anomalie. Het label eronder vergelijkt met de mediaan van de getoonde set.">Volat.<span class="q">?</span></th>
           <th data-k="pe" title="Koers/winst-verhouding (Price/Earnings). Hoeveel je betaalt per euro winst. Lager = goedkoper gewaardeerd. Bv. 15 betekent: 15x de jaarwinst. Erg hoog kan duur of sterk groeiverwachting betekenen.">P/E<span class="q">?</span></th>
           <th data-k="peg" title="PEG-ratio: de P/E gedeeld door de winstgroei. Corrigeert de waardering voor groei. Onder 1 geldt klassiek als aantrekkelijk; boven 2-3 als duur t.o.v. de groei.">PEG<span class="q">?</span></th>
           <th data-k="pb" title="Koers/boekwaarde (Price/Book). De koers gedeeld door de nettowaarde van het bedrijf op de balans. Lager = je betaalt minder boven de boekwaarde. Bij tech vaak hoog, bij banken vaak laag.">K/B<span class="q">?</span></th>
+          <th data-k="divYield" title="Dividendrendement op jaarbasis, in procent. — onbekend betekent: niet teruggevonden bij de databron. Dan telt dit aandeel in de accuratesse-meting alleen het koersrendement (uitkerende aandelen worden daarin onderschat) en kan het compounder-profiel de herbeleggingsruimte niet berekenen. 0% met 'geen uitkering' betekent: de bron meldt expliciet dat er niets wordt uitgekeerd — rendement nul is een meting, geen ontbrekend gegeven.">Div.<span class="q">?</span></th>
           <th data-k="revG" title="Omzetgroei jaar-op-jaar, in procent. Hoeveel de totale verkoop is gegroeid t.o.v. een jaar eerder. Positief = groeiend bedrijf.">Omzet&nbsp;gr.<span class="q">?</span></th>
           <th data-k="epsG" title="Winstgroei per aandeel jaar-op-jaar, in procent. Hoeveel de nettowinst per aandeel is gegroeid. Belangrijker dan omzetgroei: het zegt of het bedrijf ook winstgevender wordt.">Winst&nbsp;gr.<span class="q">?</span></th>
+          <th data-k="tempo" title="Hoe snel de winst groeit, vertaald naar jaren: bij 7% winstgroei per jaar verdubbelt de winst in tien jaar (\u00d72 in 10 j), bij -10% halveert ze (\u00bd in 7 j). Genoteerd tempo = gerealiseerde 5-jaars winstgroei waar beschikbaar, anders 3-jaars/jaar-op-jaar, anders wat de markt inprijst (DCF). Muis over de waarde voor de onderliggende percentages. Dit maakt tastbaar dat een hoge totaalscore iets anders zegt dan snelheid: een traag groeiend kwaliteitsaandeel kan hoog scoren op kracht en prijs.">Tempo<span class="q">?</span></th>
           <th data-k="qual" title="Kwaliteitsscore 0-100 (sector-relatief): combineert rendement op eigen vermogen (ROE), nettowinstmarge en schuldgraad. Hoge winstgevendheid met lage schulden is de academisch best onderbouwde fundamentele factor. Muis over de waarde voor de onderliggende cijfers.">Kwal.<span class="q">?</span></th>
           <th data-k="upside" title="Wat de markt aan winstgroei inprijst (impl.), afgezet tegen wat het bedrijf werkelijk realiseert. Groen = het bedrijf haalt die groei; rood = de markt verwacht meer dan er tot nu toe gerealiseerd werd. Bij Europese aandelen staat hier het verwachte rendement van Eulerpool. LET OP: dit komt uit een DCF-model. Europese: Eulerpool's verwacht rendement. Anders afgeleid uit de P/E t.o.v. de eigen 5-jaarshistorie. LET OP: een DCF-uitkomst hangt volledig af van aannames over groei en kapitaalkost &mdash; dezelfde berekening kan bij realistische alternatieve aannames een twee keer zo hoge of lage waarde geven. Een \u00b1-teken betekent dat de bandbreedte erg breed is. Gebruik dit als gespreksstarter, niet als oordeel.">Ingeprijsd<span class="q">?</span></th>
           <th data-k="trap" title="Waarschuwing voor tegenstrijdige signalen. Val-trap = oogt goedkoop maar de winst of omzet krimpt (een 'waardeval'). Let op = één tegenstrijdig signaal. Consistent = de cijfers wijzen dezelfde kant op.">Val-trap<span class="q">?</span></th>
           <th data-k="_opgehaald" title="Wanneer de cijfers van dit effect zijn opgehaald. Bij een gemengd universum zie je zo welke gegevens vers zijn en welke van een eerdere screening komen — belangrijk als je scores over universa heen vergelijkt.">Opgehaald<span class="q">?</span></th>
-          <th data-k="score" title="Gecombineerde score 0-100, samengesteld uit momentum, waardering en groei volgens de weegregelaars hierboven. Hoger = stijgt én relatief goedkoop én groeiend. Een startpunt voor onderzoek, geen koopsignaal.">Score<span class="q">?</span></th>
+          <th data-k="score" title="Gecombineerde score 0-100, samengesteld uit momentum, waardering en groei volgens de weegregelaars hierboven, met een risicokorting op de hoge-volatiliteitsstaart (boven ~30% jaarvolatiliteit tot max 20%, zie de Volat.-kolom) en de val-trap-korting. Hoger = stijgt én relatief goedkoop én groeiend. Een startpunt voor onderzoek, geen koopsignaal.">Score<span class="q">?</span></th>
         </tr>
       </thead>
       <tbody id="tbody"></tbody>
@@ -857,11 +940,37 @@ details[open] > summary{margin-bottom:4px}
     <span class="trap danger">in bezit</span> (exact deze positie), <span class="trap danger">duplicaat</span> (zelfde effect, andere beursnotering),
     <span class="trap warn">via ETF</span> (zit als grote positie in een fonds dat je hebt) of <span class="trap">sector</span> (je hebt er al meerdere in deze sector).
     Met het Type-filter kun je alles wat je al hebt in &eacute;&eacute;n klik verbergen.<br>
+    <b>Compounder-profiel:</b> niet langer als kolom zichtbaar. De accuratessemeting (24-11-2026: Pearson -0,057, Spearman -0,304 over 205 datapunten) liet geen verband zien met overrendement \u2014 uitgerekend de grootste dalers van de periode scoorden er hoog op, doordat het profiel betaalbare kwaliteit op papier beloont maar geen bescherming biedt tegen te hoge marktverwachtingen. De factor blijft door de <b>Meet accuratesse</b>-knop als kandidaat gemeten: keert er ooit een consistent verband terug, dan verdient hij opnieuw een plek in de tabellen. Achterliggende idee (rendement-op-rendement) blijft academisch onderbouwd: waardecreatie per jaar (ROIC boven de kapitaalkost), herbeleggingsruimte (wat niet wordt uitgekeerd kan tegen het eigen rendement compounden) en persistentie (10-jaars winstcontinuiteit; Nissim &amp; Penman 2001).<br>
     <b>Belangrijk:</b> ook gedocumenteerde factoren zijn historische gemiddelden met lange periodes van tegenwind &mdash; geen voorspelling. De score rangschikt aandelen op publieke cijfers die de markt al kent; het blijft een onderzoeksfilter, geen koopsignaal.
   </p>
 
   
   </div><!-- /tab-screener -->
+
+  <div class="tabpane" id="tab-aanbevelingen">
+    <div class="control-panel">
+      <div class="control-row compact">
+        <span class="inline-lbl" style="color:var(--ink);font-weight:600">Top 20 over alle horizonnen</span>
+        <span class="inline-lbl" id="aanbBron"></span>
+        <button class="btn-ghost" id="aanbVervers" title="Herrekent de aanbevelingen met de laatst opgehaalde screening en je huidige portefeuille">Herberekenen</button>
+        <button class="btn-ghost" id="aanbCsv" title="Download de top-20 als CSV-bestand (rang, profielscores, robuustheid en mix-advies per aanbeveling)">CSV</button>
+      </div>
+    </div>
+    <div class="status" id="aanbStatus"></div>
+    <p class="sub" style="margin-top:10px">
+      De lijst rangschikt het laatst gescreende universum op <b>vijf vaste profielen samen</b>:
+      momentum (kort, reactief), waarde (lang), groei (kort), kwaliteit (lang) en de Magic Formula
+      van Greenblatt (winstrendement + kapitaalrendement, ranggewijs).
+      Een aandeel moet het op <em>alle</em> profielen goed doen om bovenaan te staan
+      &mdash; &eacute;&eacute;n hete factor is niet genoeg, wat precies het verschil is met de gewone
+      screener waar &eacute;&eacute;n weging de boer bepaalt. Posities die je al hebt verdwijnen uit de
+      lijst; in plaats daarvan laat de mix-kolom zien welke kandidaat je portefeuille
+      <em>verbreedt</em> qua sector of land. Net als de screener is dit een
+      onderzoeksrangschikking op publieke cijfers, geen koopsignaal.
+    </p>
+    <div id="aanbMixWrap"></div>
+    <div id="aanbLijstWrap"></div>
+  </div><!-- /tab-aanbevelingen -->
 
   <div class="tabpane" id="tab-etf">
     
@@ -897,6 +1006,7 @@ details[open] > summary{margin-bottom:4px}
         </div>
         <button class="btn-go" id="etfRun">Vergelijk ETF's</button>
         <button class="btn-ghost" id="etfLoadLast" title="Toon de laatste vergelijking opnieuw, zonder API-calls">Laatste tonen</button>
+        <button class="btn-ghost" id="etfSnapshot" title="Bewaart de opgehaalde kerndata van deze vergelijking (lokaal en in je account), zodat de ETF-scoremethodiek later op werkelijk rendement te toetsen is. Alleen kerndata: geen scores of wegingen, die zijn een afgeleide van een methodiek die wijzigt.">Vastleggen</button>
         <div class="field">
           <label>Broker</label>
           <select id="etfBroker" title="Toon alleen fondsen die deze broker volgens de beursdekking waarschijnlijk aanbiedt. Het is een indicatie op basis van de gepubliceerde marktendekking, geen garantie — controleer altijd in je eigen platform.">
@@ -919,9 +1029,10 @@ details[open] > summary{margin-bottom:4px}
     </div>
 
     <div class="status" id="etfStatus"></div>
+    <div id="etfScoreVerdelingWrap"></div>
     <div id="indexWrap"></div>
 
-    <div class="panel-card">
+    <div class="panel-card tabel-scroll">
       <table>
         <thead>
           <tr>
@@ -932,7 +1043,7 @@ details[open] > summary{margin-bottom:4px}
             <th data-k="ter" title="Total Expense Ratio: het jaarlijkse kostenpercentage dat automatisch van je rendement wordt afgehaald. Het enige cijfer dat je vooraf zeker weet. Lager is vrijwel altijd beter.">Kosten<span class="q">?</span></th>
             <th data-k="holdings" title="Aantal onderliggende posities. Meer posities = bredere spreiding = minder afhankelijk van één bedrijf of sector.">Posities<span class="q">?</span></th>
             <th data-k="top10" title="Percentage van het fonds dat in de 10 grootste posities zit. Hoger percentage = geconcentreerder, dus minder gespreid dan het aantal posities doet vermoeden.">Top&nbsp;10<span class="q">?</span></th>
-            <th data-k="yield" title="Dividendrendement op jaarbasis, in procent.">Dividend<span class="q">?</span></th>
+            <th data-k="yield" title="Dividendrendement op jaarbasis, in procent. 'onbekend' onder de streep betekent: het rendement is niet teruggevonden bij de bron — bij dat fonds telt alleen de koersbeweging, bij bekende fondsen komt het dividend bovenop de koers op.">Dividend<span class="q">?</span></th>
             <th data-k="weightedPe" title="Gewogen gemiddelde koers/winst-verhouding van alle onderliggende posities. Zegt of het fonds als geheel duur of goedkoop geprijsd is. Alleen beschikbaar via SecuritiesDB.">Geweg. P/E<span class="q">?</span></th>
             <th data-k="vol" title="Jaarlijkse volatiliteit in procent: hoe sterk de koers gemiddeld schommelt. Hoger = beweeglijker, dus grotere uitslagen in beide richtingen. Alleen beschikbaar via SecuritiesDB.">Volat.<span class="q">?</span></th>
             <th data-k="chg" title="Koersverandering vandaag, in procent.">&Delta; Dag<span class="q">?</span></th>
@@ -945,7 +1056,9 @@ details[open] > summary{margin-bottom:4px}
     </div>
 
     <p class="legend">
-      <b>Waarom deze factoren?</b> <b>Kosten</b> wegen het zwaarst (40%) omdat het de enige factor is die je vooraf met zekerheid kent en die rechtstreeks van je rendement afgaat &mdash; onderzoek naar fondsselectie wijst kosten consistent aan als de sterkste voorspeller van relatieve prestatie op lange termijn. <b>Spreiding</b> (aantal posities, concentratie in top-10) bepaalt hoe afhankelijk je bent van een klein aantal bedrijven. <b>Liquiditeit</b> (fondsomvang) is een risico-indicator: kleine fondsen sluiten vaker en hebben bredere spreads. <b>Track record</b> is bewust het lichtst gewogen &mdash; historisch rendement van een fonds zegt weinig over toekomstig rendement, dat volgt gewoon de onderliggende index.
+      <b>Compounder-profiel.</b> Rendement-op-rendement ontstaat bij een fonds op een andere manier dan bij een bedrijf: het fonds zelf heeft geen winst of ROE. Wat compoundeert is wat er jaarlijks van je rendement af gaat (kosten), of dividenden automatisch worden herbelegd (herbeleggende variant), en hoe sterk het rendement per eenheid risico is (Sharpe). Hefboomfondsen lijken op korte termijn te compounderen, maar verliezen door dagelijkse herbalancering structureel waarde — vandaar de lage score.
+    <br>
+    <b>Waarom deze factoren?</b> <b>Kosten</b> wegen het zwaarst (40%) omdat het de enige factor is die je vooraf met zekerheid kent en die rechtstreeks van je rendement afgaat &mdash; onderzoek naar fondsselectie wijst kosten consistent aan als de sterkste voorspeller van relatieve prestatie op lange termijn. <b>Spreiding</b> (aantal posities, concentratie in top-10) bepaalt hoe afhankelijk je bent van een klein aantal bedrijven. <b>Liquiditeit</b> (fondsomvang) is een risico-indicator: kleine fondsen sluiten vaker en hebben bredere spreads. <b>Track record</b> is bewust het lichtst gewogen &mdash; historisch rendement van een fonds zegt weinig over toekomstig rendement, dat volgt gewoon de onderliggende index.
     </p>
 
     
@@ -1047,6 +1160,7 @@ details[open] > summary{margin-bottom:4px}
       <div class="control-row compact">
         <button class="btn-save" id="snapshot">Vastleggen</button>
         <button class="btn-ghost" id="measure">Meet accuratesse</button>
+        <button class="btn-ghost" id="measureEtf" title="Toetst de bewaarde ETF-momentopnamen op werkelijk rendement: herrekent de ETF-scores uit de kerndata en zet ze tegen de koersontwikkeling sinds de opname. Vereist een Finnhub-sleutel voor actuele koersen.">Meet ETF's</button>
         <button class="btn-ghost verborgen" id="analyseKnop" onclick="kopieerAnalyse()"
           title="Kopieert de meting inclusief ruwe data en voorbehouden, klaar om in een gesprek met Claude te plakken">
           Rapport kopi&euml;ren</button>
@@ -1072,6 +1186,7 @@ details[open] > summary{margin-bottom:4px}
 
     <h3 style="font-family:'Fraunces',serif;font-size:18px;margin:20px 0 8px">Opgeslagen momentopnamen</h3>
     <div id="snapList"><div class="empty">Nog niets vastgelegd. Draai een screening en klik op "Vastleggen".</div></div>
+    <div id="etfSnapList"></div>
 
     <details style="margin-top:20px">
       <summary class="sub-kop">Diagnose: waarom zie ik mijn momentopnamen niet?</summary>
@@ -1260,7 +1375,12 @@ details[open] > summary{margin-bottom:4px}
         <b>kwaliteit</b> (winstgevendheid, marges, lage schulden) en <b>groei</b>.<br><br>
         Groei is de zwakst onderbouwde van de vier: snelgroeiende bedrijven leveren historisch
         g&eacute;&eacute;n premie, winstg&eacute;vende w&eacute;l. Daarom staat groei laag gewogen
-        en kwaliteit hoog.<br><br>
+        en kwaliteit hoog. De kolom <b>Tempo</b> maakt de groeisnelheid los van de score tastbaar:
+        het vertaalt de winstgroei naar de tijd waarin de winst verdubbelt (vuistregel van 70:
+        70 gedeeld door het groeipercentage). Zo zie je direct dat een aandeel hoog kan scoren
+        op kwaliteit en waardering &mdash; zoals een groot, stabiel farmacie-aandeel &mdash;
+        terwijl de winst er traag verdubbelt. Waar beschikbaar wordt de gerealiseerde 5-jaars
+        winstgroei genomen, anders de 3-jaars/jaar-op-jaar, anders wat de markt inprijst (DCF).<br><br>
         <b>Wat het model niet weet:</b> een lopend overnamebod, een rechtszaak, een bestuurswissel.
         Sectoren met eigen logica &mdash; vastgoedfondsen, biotech zonder omzet &mdash; worden met
         dezelfde meetlat gemeten. Holdings en banken krijgen wel een aangepaste behandeling.
@@ -1321,27 +1441,10 @@ details[open] > summary{margin-bottom:4px}
 //   14. ETF-beoordeling: compleetheid, fiscale last, index-groepering, efficiëntie  [Datacompleetheid: is er genoeg fundamentele data voor een betrouwbare score?]
 //   15. Portefeuille-analyse: alarms, verkoopsignalen, overlap-analyse, rendement, imports, spreiding  [Fiscale efficiëntie van een fonds]
 //       daarin: Tracking & momentopnamen + Accuratesse-meting (terugtoets van de scoremethodiek)  [Tracking & momentopnamen]
+//       daarin: ETF-momentopnamen (kerndata van fondsen bijhouden en op rendement toetsen)  [ETF-momentopnamen: kerndata van fondsen bijhouden en op rendement toetsen]
 //   16. Firebase-cloud-sync: inloggen, centrale cloud-lezer (loadCloud), instellingen- en sleutelopslag  [Firebase cloud-sync]
 //       daarin: Cloud-sync kern [Cloud-sync kern: \u00e9\u00e9n schrijver, \u00e9\u00e9n lezer, wachtrij + herpoging] \u2014 alle cloud-schrijfacties gaan uitsluitend via cloudSchrijf(): geserialiseerd, met herpoging en zichtbare foutmelding. De portefeuille-opslag is \u00e9\u00e9n atomaire schrijfactie (portfoliosJson met timestamp); de lezer lost conflicten op \u00e9\u00e9n timestamp-regel op en migreert de oude portfolios-structuur.
 <script>
-const DEMO=[
-  {symbol:"NVDA", name:"NVIDIA Corp.",     market:"US",sector:"Technologie",roe:91.9,margin:55.0,de:0.41,dd:-5.2,price:128.7,chg:5.4,mom1m:18.9,pe:54.8,peg:1.1,pb:46.1,revG:78.0,epsG:88.0},
-  {symbol:"GOOGL",name:"Alphabet Inc.",    market:"US",sector:"Communicatie",roe:32.1,margin:28.6,de:0.10,dd:-8.1,price:178.9,chg:2.1,mom1m:8.4, pe:24.6,peg:1.3,pb:7.1, revG:13.4,epsG:31.0},
-  {symbol:"MSFT", name:"Microsoft Corp.",  market:"US",sector:"Technologie",roe:35.6,margin:35.4,de:0.31,dd:-12.3,price:441.2,chg:0.9,mom1m:4.1, pe:36.4,peg:2.1,pb:12.9,revG:15.2,epsG:20.0},
-  {symbol:"AAPL", name:"Apple Inc.",       market:"US",sector:"Technologie",roe:115.1,margin:27.2,de:0.80,dd:-3.4,price:212.4,chg:1.8,mom1m:6.2, pe:32.1,peg:2.6,pb:48.2,revG:4.9, epsG:7.1},
-  {symbol:"ASML.AS",name:"ASML Holding",   market:"EU",sector:"Technologie",roe:47.8,margin:26.8,de:0.30,dd:-18.5,price:642.0,chg:3.2,mom1m:11.0,pe:38.2,peg:1.6,pb:18.4,revG:9.8, epsG:14.5},
-  {symbol:"SAP.DE",name:"SAP SE",          market:"EU",sector:"Technologie",roe:13.2,margin:17.0,de:0.25,dd:-10.2,price:218.5,chg:1.1,mom1m:5.7, pe:44.0,peg:2.4,pb:5.9, revG:8.1, epsG:18.2},
-  {symbol:"INTC", name:"Intel Corp.",      market:"US",sector:"Technologie",roe:-3.3,margin:-9.2,de:0.46,dd:-45.8,price:31.2, chg:2.4,mom1m:7.8, pe:11.2,peg:0.8,pb:1.2, revG:-8.4,epsG:-22.0},
-  {symbol:"BAYN.DE",name:"Bayer AG",       market:"EU",sector:"Gezondheidszorg",roe:-8.1,margin:-6.5,de:1.10,dd:-52.3,price:27.8, chg:1.1,mom1m:6.1, pe:9.4, peg:0.7,pb:0.9, revG:-1.2,epsG:-15.0},
-  {symbol:"MC.PA",name:"LVMH",             market:"EU",sector:"Consument",roe:18.4,margin:16.2,de:0.55,dd:-28.4,price:610.3,chg:-0.6,mom1m:-2.1,pe:21.3,peg:2.9,pb:5.2, revG:2.1, epsG:-1.4},
-  {symbol:"NESN.SW",name:"Nestle SA",      market:"EU",sector:"Consument",roe:30.5,margin:11.6,de:1.30,dd:-15.7,price:83.7, chg:0.3,mom1m:1.2, pe:18.9,peg:3.5,pb:6.0, revG:1.8, epsG:3.0},
-  // Testgevallen voor verbeterde scoremethodiek
-  {symbol:"TEST1", name:"Test P/E=0",        market:"US",sector:"Technologie",roe:5.0,margin:5.0,de:0.5,dd:-10.0,price:10.0,chg:1.0,mom1m:2.0, pe:0,peg:0.5,pb:1.0, revG:5.0, epsG:0},
-  {symbol:"TEST2", name:"Test P/E negatief", market:"US",sector:"Technologie",roe:-2.0,margin:-5.0,de:1.0,dd:-20.0,price:5.0, chg:-1.0,mom1m:-3.0, pe:-5,peg:0.3,pb:0.8, revG:10.0, epsG:-15.0},
-  {symbol:"TEST3", name:"Test Groei zonder winst", market:"US",sector:"Technologie",roe:5.0,margin:2.0,de:0.3,dd:-5.0,price:20.0,chg:3.0,mom1m:5.0, pe:8.0,peg:0.4,pb:1.5, revG:40.0, epsG:-12.0},
-  {symbol:"TEST4", name:"Test Winstgroei -15%", market:"US",sector:"Technologie",roe:10.0,margin:10.0,de:0.4,dd:-8.0,price:30.0,chg:1.5,mom1m:3.0, pe:12.0,peg:0.8,pb:2.0, revG:25.0, epsG:-15.0},
-  {symbol:"TEST5", name:"Test Winstgroei -5%",  market:"US",sector:"Technologie",roe:12.0,margin:8.0,de:0.35,dd:-5.0,price:25.0,chg:2.0,mom1m:4.0, pe:10.0,peg:0.7,pb:1.8, revG:15.0, epsG:-5.0},
-];
 
 // --- Absolute normalisatie (fallback wanneer er te weinig peers zijn) ---
 function norm(v,lo,hi,invert){
@@ -1353,7 +1456,11 @@ function norm(v,lo,hi,invert){
 // --- Relatieve scoring: rangschik elk aandeel t.o.v. de peers in het universum ---
 // percentielrang van waarde v binnen array arr (0..100); invert=true -> lager is beter
 function pctRank(v,arr,invert){
-  if(v==null||isNaN(v))return 40;
+  // Ontbrekende waarde is géén data, geen verzonnen 40: null laten we de callers
+  // hun eigen null-check en fallback afhandelen (neutrale 50 bij momentum, absolute
+  // norm-schaal bij waardering, uitsluiting bij kwaliteit). Vroeger vulde dit stilletjes
+  // 40 in, waardoor elke "if(a!=null&&b!=null)"-tak doorging op data die er niet was.
+  if(v==null||isNaN(v))return null;
   var vals=arr.filter(function(x){return x!=null&&!isNaN(x);});
   if(vals.length<4) return null; // te weinig peers -> signaleer fallback
   var below=0,equal=0;
@@ -1367,16 +1474,16 @@ var PEERS=null, SECTOR_PEERS=null, SECTOR_DD=null;
 function fieldArr(set,f){return set.map(function(d){return d[f];});}
 function buildPeers(set){
   PEERS={
-    chg:fieldArr(set,'chg'),mom1m:fieldArr(set,'mom1m'),pe:fieldArr(set,'pe'),
-    peg:fieldArr(set,'peg'),pb:fieldArr(set,'pb'),revG:fieldArr(set,'revG'),epsG:fieldArr(set,'epsG'),
+    chg:fieldArr(set,'chg'),mom1m:fieldArr(set,'mom1m'),mom3m:fieldArr(set,'mom3m'),mom6m:fieldArr(set,'mom6m'),
+    pe:fieldArr(set,'pe'),peg:fieldArr(set,'peg'),pb:fieldArr(set,'pb'),revG:fieldArr(set,'revG'),epsG:fieldArr(set,'epsG'),
     roe:fieldArr(set,'roe'),margin:fieldArr(set,'margin'),de:fieldArr(set,'de'),dd:fieldArr(set,'dd')
   };
   // groepeer per sector
   SECTOR_PEERS={};
   set.forEach(function(d){
     var s=d.sector||"Overig";
-    if(!SECTOR_PEERS[s])SECTOR_PEERS[s]={pe:[],peg:[],pb:[],revG:[],epsG:[],chg:[],mom1m:[],roe:[],margin:[],de:[],dd:[]};
-    ['pe','peg','pb','revG','epsG','chg','mom1m','roe','margin','de','dd'].forEach(function(f){SECTOR_PEERS[s][f].push(d[f]);});
+    if(!SECTOR_PEERS[s])SECTOR_PEERS[s]={pe:[],peg:[],pb:[],revG:[],epsG:[],chg:[],mom1m:[],mom3m:[],mom6m:[],roe:[],margin:[],de:[],dd:[]};
+    ['pe','peg','pb','revG','epsG','chg','mom1m','mom3m','mom6m','roe','margin','de','dd'].forEach(function(f){SECTOR_PEERS[s][f].push(d[f]);});
   });
   // gemiddelde daling per sector (voor macro-vs-eigen-probleem indicator)
   SECTOR_DD={};
@@ -1392,7 +1499,9 @@ function peerArr(d,f){
     var arr=SECTOR_PEERS[s][f].filter(function(x){return x!=null&&!isNaN(x);});
     if(arr.length>=4) return SECTOR_PEERS[s][f];
   }
-  return PEERS?PEERS[f]:[];
+  // veilige fallback: onbekend veld geeft een lege array, zodat pctRank netjes
+  // null (te weinig peers) kan teruggeven in plaats van te crashen op undefined
+  return (PEERS&&Array.isArray(PEERS[f]))?PEERS[f]:[];
 }
 
 function currentHorizon(){var el=document.getElementById('horizon');return el?el.value:'kort';}
@@ -1511,7 +1620,16 @@ function dekkingAandeel(d){
   var heeftKwa=(d.roe!=null)||(d.aaqs!=null)||(d.piotroski!=null)||(d.roce!=null)||(d.margin!=null)||(d.profitContinuity!=null);
   var ontbrekend=[], aanwezig=0, totaal=0;
   function deel(naam,heeft,gewicht){totaal+=gewicht; if(heeft){aanwezig+=gewicht;}else{ontbrekend.push(naam);}}
-  if(currentMode()==='herstel'){
+  if(isHolding(d)){
+    // holdings scoren op koers/boekwaarde, rendement, schuldgraad en momentum
+    // (holdingScore) \u2014 de dekkingsbadge moet dezelfde velden en gewichten meten,
+    // niet de gewone vier factoren die de holding-score nooit gebruikt
+    var momH=(d.chg!=null&&!isNaN(d.chg))||(d.mom1m!=null&&!isNaN(d.mom1m))||(d.mom3m!=null)||(d.mom6m!=null);
+    deel('koers/boekwaarde',d.pb!=null,0.45);
+    deel('rendement',d.roe!=null,0.20);
+    deel('schuldgraad',d.de!=null,0.20);
+    deel('momentum',momH,0.15);
+  }else if(currentMode()==='herstel'){
     deel('terugvaldiepte',d.dd!=null,0.30);
     deel('kwaliteit',heeftKwa,0.35);
     deel('waardering',heeftVal,0.35);
@@ -1571,7 +1689,33 @@ function momentumScore(d){
   if(d.mom6m!=null&&!isNaN(d.mom6m)){parts.push([norm(d.mom6m,-30,50,false),0.2]);sum+=0.2;}
   if(!sum)return null;
   var m=0;parts.forEach(function(p){m+=p[0]*p[1];});
-  return Math.round(m/sum);
+  // zelfde spreidingscorrectie als de percentieltak: een gemiddelde van k delen
+  // drukt de verdeling samen met sqrt(k), dus hier met het werkelijke aantal delen
+  // (\u00e9\u00e9n deel = geen correctie, vier delen = factor 2)
+  return herschaal(Math.round(m/sum), parts.length);
+}
+// Kandidaat-factor: de laag-vol anomalie. In de accuratessemeting presteerde de laagst
+// volatiele kwintiel duidelijk het best (correlatie -0,26 met overrendement, t=-2,79),
+// en in onderzoek is het effect breed gedocumenteerd. Nog geen onderdeel van totalScore:
+// eerst moet de accuratesse-meting de gemapte score zelf bevestigen (AGENTS.md regel 6).
+// Lineaire mapping op jaarvolatiliteit: 10% = 100, 35% = 50, 60% = 0.
+function volScore(d){
+  if(d==null||d.vol==null||isNaN(d.vol)||d.vol<=0)return null;
+  return clampScore(100-(d.vol-10)*2);
+}
+// Risicokorting op de hoge-volatiliteitsstaart, opgenomen in totalScore na drievoudige
+// bevestiging in de accuratessemetingen (29-9: r=-0,41 n=105; 24-11: r=-0,41 n=105/205;
+// 1-12: r=-0,44, t=-7,07, n=211) met telkens vrijwel monotone kwintielen: boven ~30%
+// jaarvolatiliteit wordt het overrendement structureel negatief (kwintielen 1-12-2026:
+// Q3 26-28% -1,5pp, Q4 28,5-35% -6,2pp, Q5 35%+ -6,6pp). Bewust asymmetrisch: alleen de
+// staart afstraffen (max 20% korting vanaf 45%), niet de hele rangorde herrangschikken
+// - laag-vol correleert deels met 'geen langlopende groeiers', dus een volle weging
+// zou hetzelfde vak tweemaal meten en bij het eerste tegenregime omklappen.
+// Onbekende volatiliteit = geen korting (ontbrekende data is geen risico).
+function volKorting(d){
+  if(d==null||d.vol==null||isNaN(d.vol)||d.vol<=0)return 1;
+  if(d.vol<=30)return 1;
+  return Math.max(0.8, 1-(d.vol-30)/15*0.20);
 }
 // Is dit "goedkoop" of "goedkoop met reden"? Bij financiële nood of krimpende winst is een lage
 // waardering geen koopje maar een waarschuwing - de markt prijst het risico in.
@@ -1727,7 +1871,7 @@ function bepaalBijstelling(d){
 // de onderliggende meting niet. Zo blijft elke toekomstige formule toepasbaar op oude data.
 //
 // De lijst is afgeleid uit wat momentumScore, valuationScore, growthScore, qualityScore,
-// holdingScore en valueTrap daadwerkelijk uitlezen. Voeg je een veld toe aan de scorelogica,
+// holdingScore, valueTrap, compounderScore en etfCompounderScore daadwerkelijk uitlezen. Voeg je een veld toe aan de scorelogica,
 // zet het dan ook hier neer - anders is die factor achteraf niet meer te herrekenen.
 var KERNVELDEN=[
   // identificatie
@@ -1736,7 +1880,9 @@ var KERNVELDEN=[
   'pe','peNorm','pb','peg','peVsHist',
   // winstgevendheid en kwaliteit
   'roe','roce','margin','piotroski','altmanZ','roicSpread','aaqs',
-  'profitContinuity','beneishFlag',
+  'profitContinuity','beneishFlag','beneishM','montierC',
+  // kortetermijn-signalen uit de eigen koersreeks (kandidaat-factoren)
+  'mom121','patroon','patroonNaam','bollZ',
   // groei
   'revG','epsG',
   // koers en momentum
@@ -1852,7 +1998,9 @@ function growthScore(d){
   var g;
   if(!isLong()&&PEERS){
     var a=pctRank(d.revG,PEERS.revG,false),b=pctRank(d.epsG,PEERS.epsG,false);
-    g = (a!=null&&b!=null) ? Math.round(a*0.45+b*0.55) : null;
+    // zelfde herschaling (2 delen) als de absolute tak hieronder: zonder dit had de
+    // percentieltak de helft minder spreiding en woog groei in de regelaars te licht
+    g = (a!=null&&b!=null) ? herschaal(Math.round(a*0.45+b*0.55), 2) : null;
   }
   // Ruimere ondergrens: met -5% als bodem kregen een krimp van 6% en van 40% dezelfde nul.
   // Nu loopt de schaal van -40% tot +40%, zodat de mate van krimp meetelt.
@@ -1914,10 +2062,10 @@ function qualityScore(d){
     if(isFinancieel(d)&&d.de!=null&&d.de>1.5){
       var correctie=Math.min(8,Math.round((d.de-1.5)*3));
       var q0=0; parts.forEach(function(p){q0+=p[0]*p[1];});
-      return clampScore(Math.round(q0/sum)+correctie);
+      return clampScore(herschaal(Math.round(q0/sum), parts.length)+correctie);
     }
     var q=0; parts.forEach(function(p){q+=p[0]*p[1];});
-    return clampScore(Math.round(q/sum));
+    return clampScore(herschaal(Math.round(q/sum), parts.length));
   }
   // Als SecuritiesDB-data beschikbaar is: gebruik de academisch sterkere maatstaven.
   // Piotroski F (0-9, financiële kracht) + ROIC-WACC spread (waardecreatie) + Altman Z (faillissementsrisico).
@@ -1930,7 +2078,7 @@ function qualityScore(d){
     if(d.altmanZ!=null){parts.push([clampScore((d.altmanZ-1)/5*100),0.25]);sum+=0.25;}
     if(!sum) return 50;
     var q=0; parts.forEach(function(p){q+=p[0]*p[1];});
-    q=Math.round(q/sum);
+    q=herschaal(Math.round(q/sum), parts.length);
     if(d.beneishFlag) q=Math.round(q*0.75); // mogelijke winstmanipulatie -> strafkorting
     return clampScore(q);
   }
@@ -1938,14 +2086,21 @@ function qualityScore(d){
     var a=pctRank(d.roe,peerArr(d,'roe'),false),
         b=pctRank(d.margin,peerArr(d,'margin'),false),
         c=pctRank(d.de,peerArr(d,'de'),true); // lagere schuld = beter
-    if(a!=null&&b!=null&&c!=null)return Math.round(a*0.4+b*0.35+c*0.25);
+    if(a!=null&&b!=null&&c!=null)return herschaal(Math.round(a*0.4+b*0.35+c*0.25), 3);
   }
-  return Math.round(norm(d.roe,0,40,false)*0.4+norm(d.margin,0,30,false)*0.35+norm(d.de,0,2,true)*0.25);
+  // geen enkele kwaliteitsmeting aanwezig: de factor-default (40), NIET herschaald -
+  // herschaal rekte echte gemiddelden op rond het midden, maar een blend van enkel
+  // defaults is geen gemiddelde en mocht daardoor niet verder van neutraal af komen
+  if(d.roe==null&&d.margin==null&&d.de==null)return 40;
+  return herschaal(Math.round(norm(d.roe,0,40,false)*0.4+norm(d.margin,0,30,false)*0.35+norm(d.de,0,2,true)*0.25), 3);
 }
+var AANDELEN_STANDAARD_WEGING={wm:0.10,wv:0.00,wg:0.30,wq:0.60};
 function weights(){
   // lange termijn: vaste weging op trage fundamenten, momentum laag
-  if(isLong()) return {wm:0.10,wv:0.00,wg:0.30,wq:0.60};
-  var wm=+wmEl.value,wv=+wvEl.value,wg=+wgEl.value,wq=+wqEl.value;var s=wm+wv+wg+wq||1;
+  if(isLong()) return Object.assign({},AANDELEN_STANDAARD_WEGING);
+  var wm=+wmEl.value,wv=+wvEl.value,wg=+wgEl.value,wq=+wqEl.value;
+  var s=wm+wv+wg+wq;
+  if(!(s>0))return Object.assign({},AANDELEN_STANDAARD_WEGING);
   return {wm:wm/s,wv:wv/s,wg:wg/s,wq:wq/s};
 }
 // diepte van de daling, relatief: dieper gevallen dan peers = hogere herstelpotentie-score
@@ -2042,6 +2197,32 @@ var SECTOR={
   "0001.HK":"Holding","0019.HK":"Holding","0656.HK":"Holding","0142.HK":"Holding","0004.HK":"Holding",
   "BRK-B":"Holding","BRK-A":"Holding","L":"Holding","IEP":"Holding","JARLF":"Holding"
 };
+// Vertaaltabel Engelse sector-/industrie-namen (Finnhub-classificaties, FinanceDatabase-
+// sectoren) naar de eigen Nederlandse taxonomie. E\u00e9n plek voor alle bronnen: de ETF-dekkingsmeting
+// (Finnhub-holdings) en het sleutelloze archief (FinanceDatabase) delen dezelfde vertaling.
+var SECTOR_NORM={
+  "Technology":"Technologie","Technologie":"Technologie","Software":"Technologie","Semiconductors":"Technologie",
+  "Financial Services":"Financieel","Banks":"Financieel","Banking":"Financieel",
+  "Healthcare":"Gezondheidszorg","Health Care":"Gezondheidszorg","Pharmaceuticals":"Gezondheidszorg","Biotechnology":"Gezondheidszorg",
+  "Energy":"Energie","Oil & Gas":"Energie",
+  "Consumer Cyclical":"Consument","Consumer Defensive":"Consument","Retail":"Consument","Consumer Goods":"Consument",
+  "Industrials":"Industrieel","Industrial":"Industrieel",
+  "Utilities":"Nuts",
+  "Communication Services":"Communicatie","Telecommunication":"Communicatie",
+  "Basic Materials":"Materialen","Materials":"Materialen",
+  "Real Estate":"Vastgoed"
+};
+function normaliseerSector(s){
+  if(!s)return null;
+  var k=String(s).trim();
+  var direct=SECTOR_NORM[k];
+  if(direct)return direct;
+  var lk=k.toLowerCase();
+  for(var naam in SECTOR_NORM){
+    if(naam.toLowerCase()===lk)return SECTOR_NORM[naam];
+  }
+  return null;
+}
 // VIE-structuur: je koopt een contractuele claim op de winst, geen direct eigendom.
 // Komt voor bij Chinese internetbedrijven met een Amerikaanse of HK-notering.
 var VIE_RISK={BABA:1,PDD:1,JD:1,BIDU:1,NTES:1,TCOM:1,BILI:1,ZTO:1,
@@ -2332,7 +2513,9 @@ function rawScore(d){
   // Holdings/investeringsmaatschappijen: aparte logica, want P/E, groei en de gewone
   // kwaliteitsratio's zijn hier vertekend door portefeuille-herwaarderingen (zie toelichting bij de score).
   if(isHolding(d)){
-    return holdingScore(d); // geen val-trap-penalty: die is gebouwd op P/E/PEG-signalen die hier niet gelden
+    // geen val-trap-penalty: die is gebouwd op P/E/PEG-signalen die hier niet gelden;
+    // de volatiliteitskorting geldt wel - risico is hier geen mode-idee
+    return Math.round(holdingScore(d)*volKorting(d));
   }
   var base;
   if(currentMode()==='herstel'){
@@ -2346,9 +2529,10 @@ function rawScore(d){
     // zonder koersfeed onterecht een lagere score dan een Amerikaans.
     if(mom==null){
       var rest=w.wv+w.wg+w.wq;
+      if(!(rest>0))return null; // al het gewicht zit in momentum maar er is geen momentumdata: geen eerlijke score mogelijk
       base = (val*w.wv + gro*w.wg + qual*w.wq)/rest;
       var t0=valueTrap(d);
-      return Math.round(base*(t0.level===2?0.75:(t0.level===1?0.90:1)));
+      return Math.round(base*(t0.level===2?0.75:(t0.level===1?0.90:1))*volKorting(d));
     }
 
     // Momentum is de best onderbouwde factor, maar mag niet in zijn eentje een aandeel
@@ -2364,12 +2548,66 @@ function rawScore(d){
   }
   var t=valueTrap(d);
   var penalty=t.level===2?0.75:(t.level===1?0.90:1);
-  return Math.round(base*penalty);
+  return Math.round(base*penalty*volKorting(d));
 }
 // totaalscore: de ruwe score. Vroeger gedempt met bewaarde scores; die worden niet
 // meer opgeslagen (scores zijn een afgeleide, geen meting) dus de demping verviel.
 function totalScore(d){
   return rawScore(d);
+}
+// ---- Compounder-profiel: rendement-op-rendement, los van de gewone score ----
+// Onderzoek (Damodaran's determinanten van groei; Morgan Stanley 'Equity Compounders')
+// is unaniem over drie voorwaarden om te compounden: (1) het bedrijf creéert waarde per
+// jaar (ROIC/ROE ruim boven de kapitaalkost), (2) het kan een groot deel van de winst
+// tegen een vergelijkbaar rendement herbeleggen, (3) het rendement is persistent
+// (zonder moat valt het in ~5 jaar terug naar het gemiddelde, Nissim & Penman 2001).
+// De score toetst alle drie op velden die de bronnen werkelijk leveren; ontbrekende
+// onderdelen vallen weg uit de weging (conventie van qualityScore), nooit invullen.
+function retentieGraad(d){
+  // uitkering als deel van de winst ≈ divYield(%) × P/E; de rest wordt herbelegd
+  if(d.pe==null||d.pe<=0||d.divYield==null)return null;
+  return Math.max(0,Math.min(100,100-(d.divYield*d.pe)));
+}
+function compounderScore(d){
+  // holdings: P/E, groei en retentie zijn vertekend door portefeuille-herwaarderingen
+  // (zelfde reden als holdingScore) — hier is geen eerlijk compounder-cijfer uit te rekenen
+  if(isHolding(d))return null;
+  var parts=[],sum=0;
+  // waardecreatie: ROIC-WACC spread (SecuritiesDB), terugval ROE (Finnhub/Eulerpool)
+  var wc=d.roicSpread!=null?clampScore((d.roicSpread+10)/40*100):(d.roe!=null?clampScore(d.roe/25*100):null);
+  if(wc!=null){parts.push([wc,0.35]);sum+=0.35;}
+  // herbeleggingsruimte: wat niet wordt uitgekeerd kan tegen het eigen rendement compounden
+  var rg=retentieGraad(d);
+  if(rg!=null){parts.push([rg,0.25]);sum+=0.25;}
+  // persistentie: 10-jaars winstcontinuïteit (Eulerpool), terugval Piotroski-sterkte
+  var ps=d.profitContinuity!=null?Math.round(d.profitContinuity/10*100):(d.piotroski!=null?Math.round(d.piotroski/9*100):null);
+  if(ps!=null){parts.push([ps,0.25]);sum+=0.25;}
+  // gerealiseerde groei: de toets of de compounder-engine ook werkelijk draait
+  var gs=d.epsG!=null?clampScore((d.epsG+10)/35*100):null;
+  if(gs!=null){parts.push([gs,0.15]);sum+=0.15;}
+  if(!sum)return 50;
+  var s=0;parts.forEach(function(p){s+=p[0]*p[1];});
+  return clampScore(Math.round(s/sum));
+}
+function compounderDetail(d){
+  if(isHolding(d))return 'Holding/investeringsmaatschappij: winst- en uitkeringscijfers zijn vertekend door portefeuille-herwaarderingen, dus geen eerlijk compounder-cijfer.';
+  var rg=retentieGraad(d);
+  var verwacht=(d.roe!=null&&rg!=null)?Math.round(d.roe*rg/100*10)/10:null; // Damodaran: groei ≈ ROE × retentie
+  return (d.roicSpread!=null?'ROIC-WACC: '+(d.roicSpread>0?'+':'')+d.roicSpread+'% (waardecreatie per jaar) \u00b7 ':'')+
+    (d.roe!=null?'ROE: '+d.roe+'% \u00b7 ':'')+
+    (rg!=null?'herbelegging: '+Math.round(rg)+'% van de winst \u00b7 ':'')+
+    (d.profitContinuity!=null?'winstcontinuïteit: '+d.profitContinuity+'/10 \u00b7 ':'')+
+    (verwacht!=null?'verwachte groei volgens ROE \u00d7 herbelegging: '+verwacht+'%/jaar \u00b7 gerealiseerd: '+(d.epsG!=null?d.epsG+'%':'onbekend')+' \u00b7 ':'')+
+    'schaal: 35% waardecreatie, 25% herbelegging, 25% persistentie, 15% gerealiseerde groei; ontbrekende onderdelen vallen weg uit de weging.';
+}
+// gecombineerde score: de gewone score (momentum/waardering/groei/kwaliteit) en het
+// compounder-profiel naast elkaar zetten levert twee verschillende vragen op: "stijgt
+// dit nu, tegen een redelijke prijs?" en "kan dit jarenlang rendement op rendement
+// opleveren?". Het gemiddelde van beide is de balans — sorteerbaar als aparte kolom.
+function gecombineerdeScore(d){
+  var c=compounderScore(d);
+  if(c==null)return totalScore(d);
+  return clampScore(Math.round((totalScore(d)+c)/2));
 }
 // ---- Score-uitsplits: welke pijler trok de totaalscore omlaag? ----
 // Vergelijkt de huidige deelscores met de laatst bewaarde meting en rekent per pijler
@@ -2456,6 +2694,103 @@ function herstelRunParams(params,skipVelden){
 function runLimit(run){
   return parseInt((run&&run.params&&run.params.limit)||25,10);
 }
+function showLastRunFor(exchange){
+  if(!exchange)return Promise.resolve(false);
+  return loadLastRun('stocks_'+exchange).then(function(run){
+    if(!run||!run.data||!run.data.length){
+      CURRENT=[];SCORESET=null;render();
+      setStatus($('status'),'Nog geen screening bewaard voor deze selectie \u2014 klik <b>Screenen</b>.',false);
+      if(typeof showCostEstimate==="function")showCostEstimate();
+      return false;
+    }
+    SCORESET=run.data.slice();
+    buildPeers(SCORESET);
+    CURRENT=sorteerOpScore(SCORESET).slice(0,runLimit(run));
+    herstelRunParams(run.params,['exchange']);
+    render();
+    setStatus($('status'),'\ud83d\udcbe Bewaarde screening \u2014 '+describeRun(run)+
+      ' \u00b7 <span style="opacity:.7">geen API-calls verbruikt.</span>',false);
+    if(typeof showCostEstimate==="function")showCostEstimate();
+    return true;
+  }).catch(function(){return false;});
+}
+// ---- Manipulatie-scores: Beneish M en Montier C (kandidaat-factoren, niet in totalScore) ----
+// Beneish M-score (Beneish 1999, "The Detection of Earnings Manipulation"): acht
+// jaar-op-jaar-ratio's die samen de kans op winstmanipulatie meten; M > -1.78 markeert
+// een waarschijnlijke manipulator. Montier C-score (Montier 2008): zes binaire vlaggen
+// van agressieve boekhouding, 0-6. Beide zijn hier gap-aware: elk onderdeel is null zolang
+// de onderliggende balans-/cashflowposten ontbreken, en de totaalscore bestaat pas als
+// ALLE onderdelen beslisbaar zijn - ontbrekende data is geen manipulatie en ook geen
+// clean bill (conventie van qualityScore; crible rekent precies zo).
+// De posten komen niet uit de reguliere bronnen (Eulerpool-metrics geeft ratio's, geen
+// balansposten) maar uit het sleutelloze SEC EDGAR-archief (data/sleutelloos-archief.json,
+// VS-fondamenten uit officiële XBRL-filings, twee fiscale jaren ruw) - voor Europese
+// aandelen blijven beide scores dus null, en is er de boolean beneishFlag van SecuritiesDB.
+// AGENTS.md regel 6: eerst als kandidaat toetsen via de accuratessemeting, dan pas overwegen
+// in totalScore. vandaar: alleen opgehaald, getoond en bewaard in de kerndata.
+var BENEISH_COEFF={dsri:0.920,gmi:0.528,aqi:0.404,sgi:0.892,depi:0.115,sgai:-0.172,tata:4.679,lvgi:-0.327};
+var BENEISH_INTERCEPT=-4.84;
+function jaarPost(j,veld){return (j&&j[veld]!=null&&!isNaN(j[veld]))?j[veld]:null;}
+function ratio(a,b){return (a!=null&&b!=null&&b!==0)?a/b:null;}
+function brutomarge(j){var o=jaarPost(j,'revenue'),c=jaarPost(j,'cogs');return (o!=null&&c!=null&&o!==0)?(o-c)/o:null;}
+function som2(a,b){return (a!=null&&b!=null)?a+b:null;}
+function schuldPlusCL(j){return som2(jaarPost(j,'longTermDebt'),jaarPost(j,'liabilitiesCurrent'));}
+function beneishOnderdelen(j0,j1){
+  // j0 = laatste fiscale jaar, j1 = het jaar daarvoor
+  var hard0=ratio(som2(jaarPost(j0,'assetsCurrent'),jaarPost(j0,'ppeNet')),jaarPost(j0,'assets'));
+  var hard1=ratio(som2(jaarPost(j1,'assetsCurrent'),jaarPost(j1,'ppeNet')),jaarPost(j1,'assets'));
+  var dep0=ratio(jaarPost(j0,'da'),som2(jaarPost(j0,'da'),jaarPost(j0,'ppeNet')));
+  var dep1=ratio(jaarPost(j1,'da'),som2(jaarPost(j1,'da'),jaarPost(j1,'ppeNet')));
+  var bm0=brutomarge(j0),bm1=brutomarge(j1);
+  return {
+    dsri:ratio(ratio(jaarPost(j0,'receivables'),jaarPost(j0,'revenue')),ratio(jaarPost(j1,'receivables'),jaarPost(j1,'revenue'))),
+    gmi:(bm0!=null&&bm1!=null)?(bm1/bm0):null,
+    aqi:(hard0!=null&&hard1!=null)?((1-hard0)/(1-hard1)):null,
+    sgi:ratio(jaarPost(j0,'revenue'),jaarPost(j1,'revenue')),
+    depi:ratio(dep1,dep0),
+    sgai:ratio(ratio(jaarPost(j0,'sga'),jaarPost(j0,'revenue')),ratio(jaarPost(j1,'sga'),jaarPost(j1,'revenue'))),
+    tata:ratio((function(){var ni=jaarPost(j0,'netIncome'),ocf=jaarPost(j0,'ocf');return (ni!=null&&ocf!=null)?(ni-ocf):null;})(),jaarPost(j0,'assets')),
+    lvgi:ratio(ratio(schuldPlusCL(j0),jaarPost(j0,'assets')),ratio(schuldPlusCL(j1),jaarPost(j1,'assets')))
+  };
+}
+function beneishMScore(d){
+  var j=(d&&d.edgarJaren)||[];
+  if(j.length<2)return null;
+  var o=beneishOnderdelen(j[0],j[1]);
+  for(var k in BENEISH_COEFF){if(o[k]==null||isNaN(o[k]))return null;}
+  var m=BENEISH_INTERCEPT;
+  for(var k2 in BENEISH_COEFF){m+=BENEISH_COEFF[k2]*o[k2];}
+  return +m.toFixed(2);
+}
+// Montier C-score: zes vlaggen van agressieve boekhouding. Elke vlag vergelijkt met het
+// jaar daarvoor en is null zodra een invoer ontbreekt; C bestaat pas als alle zes
+// beslisbaar zijn. De afschrijvingsvlag meet da/ppe: bruto PPE is niet gestandaardiseerd
+// in EDGAR, dus de ratio op netto PPE is de eerlijke meetbare variant (zelfde richting).
+function montierCScore(d){
+  var j=(d&&d.edgarJaren)||[];
+  if(j.length<2)return null;
+  var j0=j[0],j1=j[1];
+  function stijg(metric0,metric1){return (metric0!=null&&metric1!=null)?(metric0>metric1?1:0):null;}
+  function daal(metric0,metric1){return (metric0!=null&&metric1!=null)?(metric0<metric1?1:0):null;}
+  function niMinOcf(jx){var ni=jaarPost(jx,'netIncome'),ocf=jaarPost(jx,'ocf');return (ni!=null&&ocf!=null)?(ni-ocf):null;}
+  // overige vlottende activa: alles wat stroom noch voorraad noch debiteuren is
+  function oca(jx){
+    var ca=jaarPost(jx,'assetsCurrent'),cash=jaarPost(jx,'cash'),rec=jaarPost(jx,'receivables'),inv=jaarPost(jx,'inventory');
+    if(ca==null||cash==null||rec==null||inv==null)return null;
+    return ca-cash-rec-inv;
+  }
+  var vlag=[
+    stijg(niMinOcf(j0),niMinOcf(j1)),                                        // winst en cashflow groeien uit elkaar
+    stijg(ratio(jaarPost(j0,'receivables'),jaarPost(j0,'revenue')),ratio(jaarPost(j1,'receivables'),jaarPost(j1,'revenue'))),   // dagen debiteuren stijgen
+    stijg(ratio(jaarPost(j0,'inventory'),jaarPost(j0,'cogs')),ratio(jaarPost(j1,'inventory'),jaarPost(j1,'cogs'))),               // dagen voorraad stijgen
+    stijg(ratio(oca(j0),jaarPost(j0,'revenue')),ratio(oca(j1),jaarPost(j1,'revenue'))),                                           // overige vlottende activa stijgen
+    daal(ratio(jaarPost(j0,'da'),jaarPost(j0,'ppeNet')),ratio(jaarPost(j1,'da'),jaarPost(j1,'ppeNet'))),                          // afschrijvingstarief daalt
+    (function(){var a0=jaarPost(j0,'assets'),a1=jaarPost(j1,'assets');if(a0==null||a1==null)return null;return (a0/a1-1)>0.10?1:0;})() // activa-groei > 10%
+  ];
+  var som=0;
+  for(var i=0;i<vlag.length;i++){if(vlag[i]==null)return null;som+=vlag[i];}
+  return som;
+}
 function valueTrap(d){
   var r=[],lvl=0;
   var cheap=(d.pe!=null&&d.pe<15)||(d.peg!=null&&d.peg<1)||(d.pb!=null&&d.pb<1.5);
@@ -2474,6 +2809,9 @@ function valueTrap(d){
   if(d.altmanZ!=null&&d.altmanZ<1.81){lvl=2;r.push("Altman Z "+d.altmanZ+" \u2014 financi\u00eble distress-zone");}
   else if(d.altmanZ!=null&&d.altmanZ<2.99){lvl=Math.max(lvl,1);r.push("Altman Z "+d.altmanZ+" \u2014 grijze zone");}
   if(d.beneishFlag){lvl=2;r.push("Beneish M-score wijst op mogelijke winstmanipulatie");}
+  // de numerieke M- en C-score uit het EDGAR-archief: zelfde signaal, maar met het getal erbij
+  if(d.beneishM!=null&&d.beneishM>-1.78){lvl=2;r.push("Beneish M "+d.beneishM+" \u2014 boven de -1.78: waarschijnlijke winstmanipulatie");}
+  if(d.montierC!=null&&d.montierC>=5){lvl=Math.max(lvl,1);r.push("Montier C "+d.montierC+"/6 \u2014 agressieve boekhouding");}
   if(d.piotroski!=null&&d.piotroski<=3){lvl=Math.max(lvl,1);r.push("Piotroski "+d.piotroski+"/9 \u2014 zwakke financi\u00eble kracht");}
   if(lvl===0)r.push("pijlers bevestigen elkaar");
   return {level:lvl,reason:r.join(" \u00b7 ")};
@@ -2484,10 +2822,13 @@ var CURRENT=[],SCORESET=null,sortKey="score",sortDir=-1;
 // Die filters bepalen wat je wilt zíen, niet wat een geldige meting is: een aandeel met
 // P/E 50 is juist waardevol voor de accuratesse-meting, want het verbreedt het scorebereik.
 var ALLE_ANALYSES=[];
-var DEMO_ACTIVE=false; // true zolang de tabel voorbeelddata toont
+
 function $(id){return document.getElementById(id);}
 var wmEl=$('wm'),wvEl=$('wv'),wgEl=$('wg'),wqEl=$('wq');
 function fmt(v,s){return (v==null||isNaN(v))?"\u2014":(v+(s||""));}
+// CSV-escaping voor alle exports (screener en aanbevelingen): BOM + puntkomma voor
+// EU-Excel, velden met quote/puntkomma/newline tussen dubbele quotes met " als "".
+function csvEsc(v){if(v==null)return"";var s=String(v);return /[",;\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
 function scoreBadge(sc){
   if(sc==null)return '';
   return sc>=65?'<span class="badge strong">sterk</span>':sc>=45?'<span class="badge mid">matig</span>':'<span class="badge weak">zwak</span>';
@@ -2531,8 +2872,8 @@ function cls(v){return v>0?"pos":(v<0?"neg":"");}
 var COL_PRESETS={
   minimaal:  ["symbol","price","chg","trap","score"],
   essentie:  ["symbol","sector","price","chg","score"],
-  waardering:["symbol","price","pe","peg","pb","dd","upside","score"],
-  kwaliteit: ["symbol","sector","revG","epsG","qual","trap","score"],
+  waardering:["symbol","price","pe","peg","pb","divYield","dd","upside","score"],
+  kwaliteit: ["symbol","sector","divYield","revG","epsG","tempo","qual","trap","score"],
   alles:     null
 };
 function applyColumnPreset(containerSel,presetKey){
@@ -2783,6 +3124,28 @@ function nieuwsDatumTijd(dt){
 // als score getoond; de eigenaar toetst ze zelf terug via de snapshot-module hieronder
 // voordat ze eventueel in totalScore worden opgenomen (AGENTS.md regel 6).
 var SIGNAL_HISTORY_KEY='signaalGeschiedenis';
+var SIGNAL_FACTOREN=[
+  {k:'sentiment',naam:'Nieuws-sentiment',uitleg:'Toon van het nieuws over dit bedrijf (Finnhub /news-sentiment), gewogen naar nieuwsdrukte (buzz). 50 = neutraal, hoger = positiever.'},
+  {k:'insider',naam:'Insider-transacties',uitleg:'Netto-aankopen door directie en bestuur (Finnhub /stock/insider-transactions). Boven 50 = insiders kochten netto, onder 50 = netto verkocht.'},
+  {k:'aanbeveling',naam:'Aanbevelingstrend',uitleg:'Aandeel koop-/sterke-koopaanbevelingen onder analisten (Finnhub /stock/recommendation). 100 = alle analisten koop/sterke koop.'},
+  {k:'target',naam:'Prijs-target',uitleg:'Waar de consensus-doelkoers zit binnen het bandbreedte van analisten (Finnhub /stock/price-target). Hoog = target zit aan de bovenkant van het band: analisten zijn zelfverzekerd.'},
+  {k:'rsi',naam:'RSI-14 (omgekeerd)',uitleg:'Relatieve Sterkte Index over 14 beursdagen (Finnhub /technical-indicator), omgekeerd gepresenteerd: hoge score = technisch oververkocht. Test de kortetermijn-omkeerhypothese (Jegadeesh 1990, Lehmann 1990): wat recent hard daalde, veert op dagen tot weken vaker terug.'},
+  {k:'dagzet',naam:'Dagzet (omgekeerd)',uitleg:'Koersbeweging van de laatste beursdag in procent (Finnhub /quote), omgekeerd gepresenteerd: hoge score = hard gevallen op de dag. Zelfde omkeerhypothese als bij RSI, maar op de allerkortste horizon.'},
+  {k:'dagpositie',naam:'Positie in dagbereik',uitleg:'Waar de slotkoers zit tussen de laagste en hoogste koers van de dag (Finnhub /quote). 100 = gesloten op de dagtop, 0 = op de dagbodem. Sterke slotpositie wijst op kopers die bleven doorbieden.'},
+  {k:'mfi',naam:'MFI-14 (omgekeerd)',uitleg:'Money Flow Index over 14 dagen (Finnhub /technical-indicator): een volumegewogen RSI, die meeweegt of een beweging op echte omzet gebeurde. Omgekeerd gepresenteerd: hoge score = veel geld stroomde eruit, technisch oververkocht.'},
+  {k:'verrassing',naam:'Winstverrassing (PEAD)',uitleg:'Laatste kwartaalverslag versus verwachting (Finnhub /stock/earnings). 50 = precies in lijn; boven = verslaan. Toetst post-earnings-announcement drift (Ball & Brown 1968; Bernard & Thomas 1989): koersen drijven weken door in de richting van de verrassing.'},
+  {k:'kortT',naam:'Kortetermijn-score (kandidaat)',uitleg:'Gemapt gemiddelde van de beschikbare kortetermijn-factoren (RSI, dagzet, dagpositie, MFI, verrassing). Nog geen onderdeel van de officiële score: eerst moet de accuratesse-meting uitwijzen of de onderliggende factoren samen iets voorspellen.'}
+];
+var SIGNAL_KORTE_TERMIJN=['rsi','dagzet','dagpositie','mfi','verrassing'];
+function signaalFactorNamen(){
+  var n={};
+  SIGNAL_FACTOREN.forEach(function(f){n[f.k]=f.naam;});
+  return n;
+}
+function heeftSignaalScores(s){
+  if(!s)return false;
+  return SIGNAL_FACTOREN.some(function(f){return s[f.k]!=null;});
+}
 function signaalSnapshotLezen(){
   var r=localStorage.getItem('kompas_'+SIGNAL_HISTORY_KEY);
   if(!r)return {};
@@ -2849,11 +3212,61 @@ function haalSignaalFactoren(sym){
 // Rendements-meting voor de accuratesse-toets: elke snapshot krijgt de koers van
 // het moment van opname mee. De knop 'Accuratesse meten' haalt daarna de actuele
 // koers op (1 call per positie) en vergelijkt factor-score met gerealiseerd rendement.
-function koersNu(sym){
+function koersQuote(sym){
   if(!MULTI_KEYS.finnhub)return Promise.resolve(null);
   return getJson(FINNHUB_BASE+'/quote?symbol='+encodeURIComponent(sym)+'&token='+encodeURIComponent(MULTI_KEYS.finnhub))
-    .then(function(q){ return q&&q.c!=null?q.c:null; })
+    .then(function(q){ return q&&q.c!=null?q:null; })
     .catch(function(){ return null; });
+}
+function koersNu(sym){
+  return koersQuote(sym).then(function(q){ return q?q.c:null; });
+}
+function rsiScore(data){
+  if(!data||!Array.isArray(data.c)||!data.c.length)return null;
+  var laatste=data.c[data.c.length-1];
+  if(laatste==null||isNaN(+laatste))return null;
+  return clampScore(100-(+laatste));
+}
+function omgekeerdeIndicatorScore(v){
+  if(v==null||isNaN(+v))return null;
+  return clampScore(100-(+v));
+}
+function haalRsiScore(sym){
+  return haalOmgekeerdeIndicator(sym,'rsi').then(omgekeerdeIndicatorScore);
+}
+function haalMfiScore(sym){
+  return haalOmgekeerdeIndicator(sym,'mfi').then(omgekeerdeIndicatorScore);
+}
+function haalOmgekeerdeIndicator(sym,indicator){
+  if(!MULTI_KEYS.finnhub)return Promise.resolve(null);
+  var tk=encodeURIComponent(MULTI_KEYS.finnhub);
+  var s=encodeURIComponent(sym);
+  var tot=Math.floor(Date.now()/1000), vanaf=tot-45*24*60*60;
+  return getJson(FINNHUB_BASE+'/technical-indicator?symbol='+s+'&resolution=D&from='+vanaf+'&to='+tot+'&indicator='+encodeURIComponent(indicator)+'&token='+tk)
+    .then(function(d){
+      if(!d||!Array.isArray(d.c)||!d.c.length)return null;
+      var laatste=d.c[d.c.length-1];
+      return laatste==null||isNaN(+laatste)?null:+laatste;
+    })
+    .catch(function(){ return null; });
+}
+function verrassingScore(rap){
+  if(!rap||rap.verrassing==null||isNaN(+rap.verrassing))return null;
+  return clampScore(50+(+rap.verrassing));
+}
+function kortetermijnTotaalScore(scores){
+  if(!scores)return null;
+  var beschik=SIGNAL_KORTE_TERMIJN.filter(function(k){return scores[k]!=null;});
+  if(!beschik.length)return null;
+  var som=beschik.reduce(function(s,k){return s+scores[k];},0);
+  return clampScore(som/beschik.length);
+}
+function kortetermijnScores(q){
+  if(!q||q.c==null)return {};
+  var uit={};
+  if(q.dp!=null&&!isNaN(+q.dp))uit.dagzet=clampScore(50-(+q.dp));
+  if(q.h!=null&&q.l!=null&&(+q.h)>(+q.l))uit.dagpositie=clampScore((q.c-q.l)/(q.h-q.l)*100);
+  return uit;
 }
 function signaalSnapshotOpslaan(sym,scores,koers){
   var h=signaalSnapshotLezen();
@@ -2862,9 +3275,25 @@ function signaalSnapshotOpslaan(sym,scores,koers){
   if(h[sym].length>24)h[sym]=h[sym].slice(-24);
   signaalSnapshotBewaren(h);
 }
-function signaalSnapshotToevoegen(sym,koers){
-  return haalSignaalFactoren(sym).then(function(scores){
-    if(scores.sentiment==null&&scores.insider==null&&scores.aanbeveling==null&&scores.target==null)return;
+function signaalSnapshotToevoegen(sym,koers,quote,basisScores){
+  var basis=basisScores?Promise.resolve(basisScores):haalSignaalFactoren(sym);
+  var tk=MULTI_KEYS.finnhub;
+  return Promise.all([
+    basis,
+    haalRsiScore(sym),
+    haalMfiScore(sym),
+    tk?haalWinstverrassing(sym,tk,'finnhub'):Promise.resolve(null)
+  ]).then(function(r){
+    var scores=r[0]||{};
+    if(r[1]!=null)scores.rsi=r[1];
+    if(r[2]!=null)scores.mfi=r[2];
+    var v=verrassingScore(r[3]);
+    if(v!=null)scores.verrassing=v;
+    var kort=kortetermijnScores(quote||null);
+    Object.keys(kort).forEach(function(k){ scores[k]=kort[k]; });
+    var kt=kortetermijnTotaalScore(scores);
+    if(kt!=null)scores.kortT=kt;
+    if(!heeftSignaalScores(scores))return;
     signaalSnapshotOpslaan(sym,scores,koers);
   });
 }
@@ -2883,7 +3312,7 @@ function signaalAccuratesseMeten(){
       var snap=h[sym][h[sym].length-1];
       return koersNu(sym).then(function(nu){
         var rend=snap.koers!=null&&nu?((nu/snap.koers-1)*100):null;
-        ['sentiment','insider','aanbeveling','target'].forEach(function(f){
+        Object.keys(snap.scores||{}).forEach(function(f){
           if(snap.scores[f]!=null)rijen.push({sym:sym,factor:f,score:snap.scores[f],rend:rend,datum:snap.datum});
         });
         klaar++;
@@ -2907,7 +3336,8 @@ var ACC_RAPPORTEN_KEY='accuratesseRapporten';
 var ACC_RAPPORTEN_MAX=40;
 function accuratesseRapportMaken(rijen){
   if(!rijen||!rijen.length)return null;
-  var factoren=['sentiment','insider','aanbeveling','target'];
+  var factoren=Object.keys(signaalFactorNamen());
+  rijen.forEach(function(r){ if(factoren.indexOf(r.factor)<0)factoren.push(r.factor); });
   var perFactor={};
   factoren.forEach(function(f){
     var rs=rijen.filter(function(r){return r.factor===f&&r.rend!=null;});
@@ -2954,7 +3384,7 @@ function accuratesseRapportenCloudMergen(){
 function renderAccuratesseHistorie(){
   var lijstRap=accuratesseRapportenLezen();
   if(!lijstRap.length)return '';
-  var faktorNamen={sentiment:"Sentiment",insider:"Insider",aanbeveling:"Aanbeveling",target:"Target"};
+  var faktorNamen=signaalFactorNamen();
   var uit='<div class="snap" style="margin-top:10px"><details><summary class="sub-kop">Bewaarde accuratesse-rapporten ('+lijstRap.length+')</summary>'+
     '<div style="font-size:12px;color:var(--muted);margin-top:6px">Elke meting wordt als rapport bewaard (laatste '+ACC_RAPPORTEN_MAX+'), lokaal en in je account. Gebruik de geschiedenis om de weging van de signaalfactoren over langere periode te toetsen: één meting is ruis, een reeks metingen over maanden is een trend.</div>';
   lijstRap.slice().reverse().forEach(function(rap){
@@ -2963,7 +3393,7 @@ function renderAccuratesseHistorie(){
     uit+='<div style="padding:6px 0;border-top:1px solid var(--line);font-size:12.5px">'+
       '<b>'+datum+'</b> <span class="muted-tekst">(n='+rap.n+' waarnemingen)</span>'+
       '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:3px">';
-    ['sentiment','insider','aanbeveling','target'].forEach(function(f){
+    ['sentiment','insider','aanbeveling','target','rsi','dagzet','dagpositie'].forEach(function(f){
       var p=rap.perFactor&&rap.perFactor[f];
       if(!p)return;
       var corr=p.corr==null?'\u2014':((p.corr>0?'+':'')+p.corr.toFixed(2));
@@ -2986,14 +3416,16 @@ function correlatie(rijen){
 }
 function renderSignaalAccuratesse(rijen){
   var metRend=rijen.filter(function(r){return r.rend!=null;});
-  var faktorNamen={sentiment:"Nieuws-sentiment",insider:"Insider-transacties",aanbeveling:"Aanbevelingstrend",target:"Prijs-target"};
-  var uit='<div class="snap"><b>Accuratesse van de signaalfactoren</b><div style="font-size:12px;color:var(--muted);margin-top:6px">Vergelijkt de factor-score op het moment van de momentopname met het gerealiseerde koersrendement sindsdien. Positieve correlatie = hogere score hing samen met hoger rendement. N<3 of ontbrekende koers wordt apart gemeld; dit is een indicatie, geen bewijs.</div>';
-  Object.keys(faktorNamen).forEach(function(f){
+  var faktorNamen=signaalFactorNamen();
+  var factoren=Object.keys(faktorNamen).concat(rijen.map(function(r){return r.factor;}).filter(function(f){return !(f in faktorNamen);}));
+  factoren=factoren.filter(function(f,i){return factoren.indexOf(f)===i;});
+  var uit='<div class="snap"><b>Accuratesse van de signaalfactoren</b><div style="font-size:12px;color:var(--muted);margin-top:6px">Vergelijkt de factor-score op het moment van de momentopname met het gerealiseerde koersrendement sindsdien. Positieve correlatie = hogere score hing samen met hoger rendement. De technisch factoren (RSI, dagzet, dagpositie) zijn omgekeerd gepresenteerd: een hoge score betekent technisch oververkocht — een positieve correlatie bevestigt dan de kortetermijn-omkeerhypothese. N<3 of ontbrekende koers wordt apart gemeld; dit is een indicatie, geen bewijs.</div>';
+  factoren.forEach(function(f){
     var rs=metRend.filter(function(r){return r.factor===f;});
     var c=correlatie(rs);
     var corr=c==null?'te weinig data':c.toFixed(2);
     var kleur=c==null?'var(--muted)':(c>0.2?'#1a7f37':(c<-0.2?'#c0392b':'var(--muted)'));
-    uit+='<div style="padding:6px 0;border-top:1px solid var(--line);font-size:12.5px;display:flex;justify-content:space-between"><span>'+faktorNamen[f]+'</span><span style="font-family:var(--mono,monospace)"><b style="color:'+kleur+'">'+corr+'</b> <span class="muted-tekst">(n='+rs.length+')</span></span></div>';
+    uit+='<div style="padding:6px 0;border-top:1px solid var(--line);font-size:12.5px;display:flex;justify-content:space-between"><span>'+(faktorNamen[f]||f)+'</span><span style="font-family:var(--mono,monospace)"><b style="color:'+kleur+'">'+corr+'</b> <span class="muted-tekst">(n='+rs.length+')</span></span></div>';
   });
   uit+='<div style="font-size:11px;color:var(--muted);margin-top:8px">Meet vaker (bijv. wekelijks) voor een betrouwbaarder beeld: correlaties onder n=10 zijn ruis.</div></div>';
   return uit;
@@ -3036,9 +3468,9 @@ function nieuwsOphalen(){
       return Promise.all([
         haalNieuws(t.sym,MULTI_KEYS.finnhub,7),
         haalSignaalFactoren(t.sym),
-        koersNu(t.sym)
+        koersQuote(t.sym)
       ]).then(function(results){
-        var items=results[0], scores=results[1], koers=results[2];
+        var items=results[0], scores=results[1], quote=results[2];
         var naam=NAAM.vol(t.pos);
         var relevant=items.map(function(a){
           return {a:a, rel:nieuwsRelevantie(a,t.sym,naam)};
@@ -3048,11 +3480,11 @@ function nieuwsOphalen(){
         if(relevant.length){
           if(!resultaat[t.pf])resultaat[t.pf]=[];
           resultaat[t.pf].push({pos:t.pos, naam:naam||t.sym, items:relevant.map(function(x){return x.a;}), scores:scores});
-        } else if(scores.sentiment!=null||scores.insider!=null||scores.aanbeveling!=null||scores.target!=null){
+        } else if(heeftSignaalScores(scores)){
           if(!resultaat[t.pf])resultaat[t.pf]=[];
           resultaat[t.pf].push({pos:t.pos, naam:naam||t.sym, items:[], scores:scores});
         }
-        signaalSnapshotToevoegen(t.sym,koers);
+        signaalSnapshotToevoegen(t.sym,quote?quote.c:null,quote,scores);
         klaar++;
         if(klaar%3===0)st.textContent="Nieuws ophalen\u2026 "+klaar+"/"+taken.length;
       });
@@ -3092,12 +3524,7 @@ function renderEuropeseLinks(ids){
 }
 
 function renderSignaalScores(s){
-  var defs=[
-    ['sentiment','Nieuws-sentiment','Toon van het nieuws over dit bedrijf (Finnhub /news-sentiment), gewogen naar nieuwsdrukte (buzz). 50 = neutraal, hoger = positiever.'],
-    ['insider','Insiders','Netto-aankopen door directie en bestuur (Finnhub /stock/insider-transactions). Boven 50 = insiders kochten netto, onder 50 = netto verkocht.'],
-    ['aanbeveling','Aanbevelingstrend','Aandeel koop-/sterke-koopaanbevelingen onder analisten (Finnhub /stock/recommendation). 100 = alle analisten koop/sterke koop.'],
-    ['target','Prijs-target','Waar het consensus-doelkoers zit binnen het bandbreedte van analisten (Finnhub /stock/price-target). Hoog = target zit aan de bovenkant van het band: analisten zijn zelfverzekerd.']
-  ];
+  var defs=SIGNAL_FACTOREN.map(function(f){ return [f.k,f.naam,f.uitleg]; });
   var uit='';
   defs.forEach(function(d){
     if(s[d[0]]==null)return;
@@ -3308,6 +3735,446 @@ document.addEventListener('click',function(){
 });
 
 
+// ---- Grafiek-helpers: scoreverdeling en donut als inline SVG (geen externe bibliotheken) ----
+// Waarom inline SVG: de app is een statisch bestand zonder build-step en zonder
+// dependencies. De hex-waarden hieronder zijn de CSS-variabelen uit :root, zodat de
+// grafieken de huisstijl volgen. Alle helpers geven een SVG-string terug en zijn
+// puur functies van hun invoer - geen globale toestand.
+var GRAFIEK_KLEUREN=["#5aa9e6","#d4a843","#46c08a","#e0635f","#9a7ff0","#f09a5a","#5ad4c0","#a9b4c2"];
+
+// Histogram van scores 0-100 in tien bakken van 10 punten, met mediaan en gemiddelde.
+// Minder dan 3 scores zegt niets over een verdeling - dan is een cijfer eerlijker dan een grafiek.
+function grafiekHistogram(scores){
+  var s=(scores||[]).filter(function(v){return v!=null&&isFinite(v);});
+  if(s.length<3)return "";
+  var bins=[0,0,0,0,0,0,0,0,0,0];
+  s.forEach(function(v){bins[Math.min(9,Math.max(0,Math.floor(v/10)))]++;});
+  var maxB=Math.max.apply(null,bins),W=300,H=96;
+  var balken=bins.map(function(n,i){
+    var h=maxB?Math.round(n/maxB*(H-28)):0;
+    var x=i*(W/10)+1.5,bw=W/10-3,y=H-18-h;
+    var kleur=i<3?"#e0635f":(i<7?"#d4a843":"#46c08a");
+    return n
+      ?'<rect x="'+x+'" y="'+y+'" width="'+bw+'" height="'+Math.max(h,1)+'" rx="2" fill="'+kleur+'"><title>'+i*10+'-'+(i*10+9)+' punten: '+n+'</title></rect>'+
+       '<text x="'+(x+bw/2)+'" y="'+(y-3)+'" font-size="8" fill="#8a97a6" text-anchor="middle">'+n+'</text>'
+      :'<rect x="'+x+'" y="'+(H-19)+'" width="'+bw+'" height="1" fill="#2a323d"/>';
+  }).join("");
+  var sorted=s.slice().sort(function(a,b){return a-b;});
+  var med=sorted[Math.floor((sorted.length-1)/2)];
+  var gem=s.reduce(function(t,v){return t+v;},0)/s.length;
+  function lijn(v,kleur){
+    var x=Math.max(3,Math.min(W-3,v/100*W));
+    return '<line x1="'+x+'" y1="10" x2="'+x+'" y2="'+(H-18)+'" stroke="'+kleur+'" stroke-dasharray="3 3" stroke-width="1.2"/>'+
+      '<text x="'+x+'" y="8" font-size="8" fill="'+kleur+'" text-anchor="middle" font-weight="600">'+Math.round(v)+'</text>';
+  }
+  return '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block" role="img" aria-label="Histogram van de scores">'+
+    balken+
+    '<line x1="0" y1="'+(H-17)+'" x2="'+W+'" y2="'+(H-17)+'" stroke="#2a323d"/>'+
+    [0,25,50,75,100].map(function(t){return '<text x="'+(t/100*W)+'" y="'+(H-6)+'" font-size="8" fill="#8a97a6" text-anchor="middle">'+t+'</text>';}).join("")+
+    lijn(med,"#e8eef5")+lijn(gem,"#5aa9e6")+
+    '</svg>';
+}
+
+// Scoreverdeling + factorgemiddelden voor een set rijen (screener of ETF's).
+// Toont in één oogopslag of de screening onderscheid maakt (brede verdeling) of dat de
+// filters/weging alles op een hoop drukken (smalle piek), en welke pijler dat doet.
+function renderScoreVerdeling(wrapId,rijen){
+  var el=$(wrapId); if(!el)return;
+  var s=(rijen||[]).map(function(d){return (d&&d._s!=null&&isFinite(d._s))?d._s:null;}).filter(function(v){return v!=null;});
+  if(s.length<3){el.innerHTML="";return;}
+  var hist=grafiekHistogram(s);
+  var sorted=s.slice().sort(function(a,b){return a-b;});
+  var med=sorted[Math.floor((sorted.length-1)/2)];
+  var gem=s.reduce(function(t,v){return t+v;},0)/s.length;
+  var factoren=[];
+  var r0=rijen[0]||{};
+  if(r0._m!=null||r0._v!=null||r0._g!=null||r0._q!=null){
+    [["Momentum","_m","#5aa9e6"],["Waardering","_v","#d4a843"],["Groei","_g","#46c08a"],["Kwaliteit","_q","#9a7ff0"]].forEach(function(f){
+      var vs=rijen.map(function(d){return d[f[1]];}).filter(function(v){return v!=null&&isFinite(v);});
+      if(vs.length){
+        var gemF=vs.reduce(function(t,v){return t+v;},0)/vs.length;
+        factoren.push('<div class="factor-bar"><span class="fn">'+f[0]+'</span><span class="ft"><i style="left:0;width:'+Math.max(0,Math.min(100,gemF))+'%;background:'+f[2]+'"></i></span><span class="fv">'+Math.round(gemF)+'</span></div>');
+      }
+    });
+  }
+  el.innerHTML='<div class="snap" style="display:flex;flex-wrap:wrap;gap:22px">'+
+    '<div style="flex:2;min-width:260px">'+
+      '<b style="font-size:13px">Scoreverdeling</b> '+
+      '<span class="muted-klein" style="margin-left:8px">'+s.length+' gescoord \u00b7 mediaan <b style="color:var(--ink)">'+Math.round(med)+'</b> \u00b7 gemiddeld <b style="color:var(--ink)">'+gem.toFixed(1)+'</b></span>'+
+      hist+
+      '<div class="muted-klein">Balken: aantal effecten per bak van 10 punten \u00b7 witte stippellijn = mediaan, blauwe = gemiddelde. Een brede verdeling betekent dat de screening onderscheid maakt; een smalle piek betekent dat filters of weging alles op \u00e9\u00e9n hoop drukken.</div>'+
+    '</div>'+
+    (factoren.length
+      ?'<div style="flex:1;min-width:180px"><b style="font-size:13px">Factorgemiddelden</b>'+
+        factoren.join("")+
+        '<div class="muted-klein">Gemiddelde factorscore over de getoonde set: laat direct zien welke pijler de set omhoog of omlaag trekt.</div></div>'
+      :"")+
+    '</div>';
+}
+
+// Donut van een verdeling: items = [{label,pct}] oplopend gesorteerd naar gewicht.
+// Voor sectoren/landen in de portefeuille: laat zien waar het geld werkelijk zit,
+// beter leesbaar dan een rij percentages.
+function grafiekDonut(items){
+  var tot=(items||[]).reduce(function(t,it){return t+(it.pct||0);},0);
+  if(tot<=0||items.length<2)return "";
+  var R=48,C=2*Math.PI*R,pos=0;
+  var arcs=items.map(function(it,i){
+    var len=(it.pct||0)/tot*C;
+    var seg=(i<items.length-1&&len>2)?Math.max(0,len-1):len;
+    var el='<circle r="'+R+'" cx="70" cy="70" fill="none" stroke="'+GRAFIEK_KLEUREN[i%GRAFIEK_KLEUREN.length]+'" stroke-width="20" stroke-dasharray="'+seg+' '+(C-seg)+'" stroke-dashoffset="'+(-pos)+'" transform="rotate(-90 70 70)"><title>'+String(it.label).replace(/</g,"&lt;")+': '+(it.pct||0).toFixed(0)+'%</title></circle>';
+    pos+=len; return el;
+  }).join("");
+  return '<svg viewBox="0 0 140 140" style="width:130px;height:130px;flex:none" role="img" aria-label="Verdeling donutdiagram">'+arcs+'</svg>';
+}
+
+// ---- Aanbevelingen: top-20 over alle horizonnen + mix-advies voor de portefeuille ----
+// Waarom vijf profielen: de gewone screener rangschikt met \u00e9\u00e9n weging naar keuze, dus
+// \u00e9\u00e9n factor kan de hele lijst bepalen. Voor een "beste over alle horizonnen"-lijst moet een
+// aandeel het bij de verschillende wegingen samen goed doen: momentum (kort),
+// waarde (lang), groei (kort), kwaliteit (lang) \u00e9n de Magic Formula van Greenblatt
+// (winstrendement + kapitaalrendement, rangsom over de set). De vier weegprofielen zijn
+// vast - bewuste keuze:
+// ze meten de factor-randjes van de weegruimte in plaats van de smaak van de gebruiker,
+// en elke weging blijft herleidbaar tot de bestaande scoreketens. Er wordt NIET herrekend
+// met een eigen formule: totalScore() draait gewoon, alleen met de vier profiel-wegingen
+// en de bijbehorende horizon, zodat wijzigingen aan de scoremethodiek hier meteen in
+// doorwerken en niets uit de pas kan lopen.
+var AANBEVELING_PROFIELEN=[
+  {naam:"Mom.", horizon:"kort", wm:40,wv:20,wg:20,wq:20, uitleg:"momentum-profiel: korte horizon, alle vier de factoren mee maar momentum zwaar"},
+  {naam:"Wrd.", horizon:"lang", wm:10,wv:50,wg:10,wq:30, uitleg:"waarde-profiel: lange horizon, waardering zwaar"},
+  {naam:"Gr.",  horizon:"kort", wm:20,wv:0,wg:50,wq:30, uitleg:"groei-profiel: korte horizon, groei zwaar"},
+  {naam:"Kwal.",horizon:"lang", wm:10,wv:0,wg:30,wq:60, uitleg:"kwaliteitsprofiel: lange horizon, de bewezen standaardweging"},
+  {naam:"Greenblatt", speciaal:"greenblatt", uitleg:"Magic-Formula-profiel (Greenblatt 2005): rangsom van winstrendement (1/P/E, alleen P/E > 0) en kapitaalrendement (ROIC-WACC-spread uit SecuritiesDB, anders ROIC/ROE). Ranggewijs, zodat de schaalverschillen tussen ratio en spread niet mengen. Ontbreekt een van beide onderdelen, dan valt het profiel weg uit het gemiddelde - nooit invullen."}
+];
+// Magic-Formula-profiel: geen weegregelaar-patroon maar een rangsom over de set zelf,
+// want winstrendement en kapitaalrendement zijn geen van beide een 0-100-factor-score.
+function greenblattScore(d,set){
+  var rijen=(set||[]).filter(function(x){return x&&x.symbol;});
+  if(rijen.length<4)return null;
+  var peRij=rijen.map(function(x){return (x.pe!=null&&x.pe>0)?1/x.pe:null;});
+  var kapRij=rijen.map(function(x){return (x.roicSpread!=null)?x.roicSpread:((x.roe!=null)?x.roe:null);});
+  var pe=pctRank((d.pe!=null&&d.pe>0)?1/d.pe:null,peRij);
+  var kap=pctRank((d.roicSpread!=null)?d.roicSpread:((d.roe!=null)?d.roe:null),kapRij);
+  if(pe==null||kap==null)return null;
+  return Math.round((pe+kap)/2);
+}
+
+// Score per profiel voor een hele set, met nette herstel van de UI-toestand.
+// De weegregelaars en de horizon-/modus-selects zijn de invoer van weights()/isLong()/
+// currentMode(); ze worden synchroon gezet en in een finally-blok teruggezet, zodat de
+// gebruiker er niets van merkt en een tussentijdse fout de instellingen niet beschadigt.
+function scoreMetProfielen(rijen){
+  var set=(rijen||[]).filter(function(d){return d&&typeof d==="object";});
+  if(!set.length)return [];
+  var oud={wm:wmEl.value,wv:wvEl.value,wg:wgEl.value,wq:wqEl.value,
+    horizon:$('horizon')?$('horizon').value:"kort",
+    mode:$('mode')?$('mode').value:"stijgers"};
+  var profielen=AANBEVELING_PROFIELEN.map(function(p){return {naam:p.naam,scores:{}};});
+  try{
+    // percentielen altijd over het hele universum van de aanbeveling berekend
+    buildPeers(set);
+    // de herstelmodus heeft een vaste weging en negeert de profielregelaars; tijdens
+    // de profilering is het gewone stijgers-patroon de juiste meetlat
+    if($('mode'))$('mode').value="stijgers";
+    AANBEVELING_PROFIELEN.forEach(function(p,i){
+      if(p.speciaal)return; // rangsom-profiel, geen weegregelaar-patroon
+      wmEl.value=p.wm;wvEl.value=p.wv;wgEl.value=p.wg;wqEl.value=p.wq;
+      if($('horizon'))$('horizon').value=p.horizon;
+      set.forEach(function(d){
+        var s=totalScore(d);
+        profielen[i].scores[d.symbol]=(s==null||isNaN(s))?null:s;
+      });
+    });
+    // Greenblatt-profiel: rangen over de set, buiten de regelaar-swap om
+    AANBEVELING_PROFIELEN.forEach(function(p,i){
+      if(p.speciaal!=="greenblatt")return;
+      set.forEach(function(d){
+        var s=greenblattScore(d,set);
+        profielen[i].scores[d.symbol]=(s==null||isNaN(s))?null:s;
+      });
+    });
+  }finally{
+    wmEl.value=oud.wm;wvEl.value=oud.wv;wgEl.value=oud.wg;wqEl.value=oud.wq;
+    if($('horizon'))$('horizon').value=oud.horizon;
+    if($('mode'))$('mode').value=oud.mode;
+    // peers herstellen naar de getoonde screener-set: scorefuncties elders in de app
+    // leunen op PEERS en mogen niet ongemerkt met het aanbevelings-universum rekenen
+    buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT);
+  }
+  return set.map(function(d){
+    var per=profielen.map(function(pr){return pr.scores[d.symbol];});
+    var telt=0,som=0;
+    per.forEach(function(s){if(s!=null){telt++;som+=s;}});
+    return {d:d,per:per,telt:telt,gem:telt?(som/telt):null};
+  }).filter(function(r){return r.telt>=2;})
+    .sort(function(a,b){return (b.gem||0)-(a.gem||0);});
+}
+
+// huidige sector-/landverdeling van de portefeuille op basis van positiewaarden
+function aanbevelingMixHuidig(){
+  var met=PORTFOLIO.filter(function(p){return positieWaarde(p)!=null&&p.qty;});
+  if(!met.length)return null;
+  var totaal=met.reduce(function(s,p){return s+positieWaarde(p);},0);
+  if(!(totaal>0))return null;
+  var sec={},land={};
+  met.forEach(function(p){
+    var w=positieWaarde(p)/totaal;
+    var s=(p._fresh&&p._fresh.sector)||"Onbekend";
+    sec[s]=(sec[s]||0)+w;
+    if(p.isin){var l=p.isin.slice(0,2);land[l]=(land[l]||0)+w;}
+  });
+  return {sec:sec,land:land,aantal:met.length};
+}
+
+function aanbevelingInBezit(d){
+  var code=(typeof isinOf==="function")?isinOf(d):null;
+  return PORTFOLIO.some(function(p){
+    if(p.symbol&&d.symbol&&String(p.symbol).toUpperCase()===String(d.symbol).toUpperCase())return true;
+    if(code&&p.isin&&p.isin===code)return true;
+    return false;
+  });
+}
+
+// mix-badge: wat doet deze kandidaat voor de spreiding van de portefeuille?
+// onder de 8% sectoraandeel geldt als een gat dat de kandidaat vult (zelfde drempelgevoel
+// als de spreidingsanalyse: daar wordt pas bij >25% \u00e9\u00e9n positie en >45% \u00e9\u00e9n sector een
+// concentratierisico gemeld - 8% is de omgekeerde kant: bijna afwezig)
+function aanbevelingMixBadge(d,mix){
+  var sec=(d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||"Onbekend");
+  var code=(typeof isinOf==="function")?isinOf(d):null;
+  var land=code?code.slice(0,2):null;
+  if(!mix)return {klasse:"",tekst:"portefeuille leeg \u2014 geen mixberekening mogelijk"};
+  var secNu=mix.sec[sec]||0, landNu=land?(mix.land[land]||0):null;
+  var vultSec=secNu<0.08, vultLand=(landNu!=null&&landNu<0.08);
+  if(vultSec&&vultLand)return {klasse:"ok",tekst:"verbreedt: "+sec+" + "+land} ;
+  if(vultSec)return {klasse:"ok",tekst:"vult sector aan: "+sec};
+  if(vultLand)return {klasse:"ok",tekst:"vult land aan: "+land};
+  return {klasse:"",tekst:"al "+Math.round(secNu*100)+"% in "+sec};
+}
+
+// ---- ETF-alternatief voor een sectorgat: soms dekt een fonds de ontbrekende sector ----
+// Matchen op de naam van het fonds (bv. "Technology Select SPDR" bij sector Technologie):
+// de aangesloten bronnen leveren geen sectorblootstelling per fonds, dus een claim als
+// "dekt de sector voor 80%" zou verzonnen zijn. Wel eerlijk te zeggen: dit fonds heet
+// naar de sector, en met een sectorfonds spreid je binnen de sector over vele aandelen
+// i.p.v. één los aandeel. Ter-loopkosten (TER) en top-10-concentratie staan erbij, want
+// die bepalen of het fonds zelf gespreid is.
+var ETF_SECTOR_TREFWOORDEN={
+  "Technologie":["tech","semiconductor","software","digital"],
+  "Financieel":["financ","bank"],
+  "Gezondheidszorg":["health","biotech","pharma","medic"],
+  "Energie":["energy"],
+  "Consument":["consumer","staples","discretionary","retail"],
+  "Industrieel":["industr"],
+  "Nuts":["utilit"],
+  "Communicatie":["communication"],
+  "Materialen":["materials","commodit","basic"],
+  "Vastgoed":["real estate","reit","property"]
+};
+function etfMatchtSector(etf,sector){
+  var kw=ETF_SECTOR_TREFWOORDEN[sector];
+  if(!kw||!etf)return false;
+  var naam=String(etf.name||"")+" "+String(etf.trackingIndex||"");
+  var n=naam.toLowerCase();
+  return kw.some(function(k){return n.indexOf(k)>-1;});
+}
+
+// ---- Echte dekkingsmeting: hoeveel procent van het fonds zit in de doelsector ----
+var AANBEVELING_ETF_DEKKING={}; // fonds-symbool -> meetresultaat of {fout:true}
+function haalEtfSectorDekking(sym,doelSector){
+  if(AANBEVELING_ETF_DEKKING[sym])return Promise.resolve(AANBEVELING_ETF_DEKKING[sym]);
+  if(!MULTI_KEYS.finnhub)return Promise.resolve(null);
+  return getJson(FINNHUB_BASE+"/etf/holdings?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(MULTI_KEYS.finnhub))
+    .then(function(r){
+      var hl=(r&&r.holdings)||[];
+      if(!hl.length)throw {kind:"api",msg:"geen holdings bekend bij Finnhub"};
+      var tot=0,inDoel=0,metSector=0;
+      hl.forEach(function(h){
+        var w=+(h.percent!=null?h.percent:(h.weight!=null?h.weight:NaN));
+        if(!(w>0))return;
+        tot+=w;
+        var sec=normaliseerSector(h.sector||h.industry||h.finnhubIndustry)||
+          ((h.symbol&&typeof SECTOR!=="undefined")?(SECTOR[h.symbol]||null):null);
+        if(sec){ metSector+=w; if(sec===doelSector)inDoel+=w; }
+      });
+      if(!(tot>0))throw {kind:"api",msg:"geen gewichten in de holdings"};
+      var uit={pct:inDoel/tot*100,n:hl.length,gedekt:metSector/tot*100};
+      AANBEVELING_ETF_DEKKING[sym]=uit;
+      return uit;
+    })
+    .catch(function(){
+      AANBEVELING_ETF_DEKKING[sym]={fout:true};
+      return null;
+    });
+}
+// per sectorgat het goedkoopste passende fonds uit de laatste ETF-vergelijking (ETF_CURRENT)
+function aanbevelingEtfHints(gaten){
+  var lijst=(typeof ETF_CURRENT!=="undefined"&&ETF_CURRENT.length)?ETF_CURRENT:[];
+  if(!gaten||!gaten.length||!lijst.length)return [];
+  return gaten.map(function(sec){
+    var treffers=lijst.filter(function(e){return etfMatchtSector(e,sec);})
+      .sort(function(a,b){return (a.ter!=null?a.ter:99)-(b.ter!=null?b.ter:99);});
+    return treffers.length?{sector:sec,etf:treffers[0],keuze:treffers.length}:null;
+  }).filter(function(h){return !!h;});
+}
+
+// laatst berekende aanbevelingen, voor de CSV-export (en om zonder herrekening te tonen)
+var AANBEVELING_LAATSTE=null;
+
+function exportAanbevelingenCsv(){
+  var st=$('aanbStatus');
+  var la=AANBEVELING_LAATSTE;
+  if(!la||!la.top||!la.top.length){
+    if(st)st.innerHTML="Niets te exporteren \u2014 open het tabblad of klik Herberekenen zodra er een screening is.";
+    return;
+  }
+  var head=["rang","symbool","isin","naam","markt","sector","land"]
+    .concat(AANBEVELING_PROFIELEN.map(function(p){return "profiel_"+p.naam.toLowerCase();}))
+    .concat(["robust","mix"]);
+  var rows=la.top.map(function(r,i){
+    var d=r.d,code=(typeof isinOf==="function")?isinOf(d):null;
+    var mb=aanbevelingMixBadge(d,la.mix);
+    return [i+1,d.symbol,code,(d.name||(typeof NAAM.toon==="function"?NAAM.toon(d):d.symbol)),d.market,
+      (d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||""),(code?code.slice(0,2):"")]
+      .concat(r.per)
+      .concat([(r.gem!=null?Math.round(r.gem):""),mb.tekst]).map(csvEsc).join(";");
+  });
+  var csv="\ufeff"+head.join(";")+"\n"+rows.join("\n"); // BOM voor Excel, puntkomma voor EU-locale
+  var blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
+  var url=URL.createObjectURL(blob);
+  var a=document.createElement('a');a.href=url;a.download="aanbevelingen-"+new Date().toISOString().slice(0,10)+".csv";
+  document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+  if(st)st.innerHTML="CSV ge\u00ebxporteerd ("+la.top.length+" aanbevelingen, puntkomma-gescheiden voor Excel).";
+}
+
+function renderAanbevelingen(){
+  var st=$('aanbStatus');
+  if(!st)return;
+  var bron=(typeof ALLE_ANALYSES!=="undefined"&&ALLE_ANALYSES.length)?ALLE_ANALYSES:CURRENT;
+  if(!bron||!bron.length){
+    AANBEVELING_LAATSTE=null;
+    st.innerHTML="Nog geen screening om uit te raden \u2014 draai eerst een screening in het Aandelen-tabblad.";
+    $('aanbBron').textContent="";
+    $('aanbMixWrap').innerHTML="";
+    $('aanbLijstWrap').innerHTML="";
+    return;
+  }
+  st.innerHTML="Aanbevelingen herrekend \u2014 profielscores via de bestaande scoreketens.";
+  $('aanbBron').textContent=bron.length+" effecten in de laatst opgehaalde screening";
+  var mix=aanbevelingMixHuidig();
+  var alle=scoreMetProfielen(bron);
+  var vrij=alle.filter(function(r){return !aanbevelingInBezit(r.d);});
+  var top=vrij.slice(0,20);
+  AANBEVELING_LAATSTE={top:top,mix:mix,verwijderd:(alle.length-vrij.length),totaal:alle.length};
+  if(!top.length){
+    $('aanbMixWrap').innerHTML="";
+    $('aanbLijstWrap').innerHTML='<div class="empty">De hele screening zit al in je portefeuille \u2014 niets aan te vullen.</div>';
+    return;
+  }
+
+  // ---- mix-paneel: verdeling van de top-20 naast de huidige portefeuille ----
+  (function(){
+    var el=$('aanbMixWrap'); if(!el)return;
+    var secTeller={};
+    top.forEach(function(r){
+      var s=(r.d.sector||(typeof SECTOR!=="undefined"&&SECTOR[r.d.symbol])||"Onbekend");
+      secTeller[s]=(secTeller[s]||0)+1;
+    });
+    var topItems=Object.keys(secTeller).sort(function(a,b){return secTeller[b]-secTeller[a];})
+      .map(function(s){return {label:s,pct:secTeller[s]/top.length*100};});
+    var topDonut=grafiekDonut(topItems);
+    var topLegenda=topItems.map(function(it,i){
+      return '<div style="display:flex;align-items:center;gap:6px;font-size:11.5px">'+
+        '<span style="width:9px;height:9px;border-radius:2px;background:'+GRAFIEK_KLEUREN[i%GRAFIEK_KLEUREN.length]+';flex:none"></span>'+
+        '<span style="flex:1">'+String(it.label).replace(/</g,"&lt;")+'</span>'+
+        '<span class="muted-tekst">'+Math.round(it.pct)+'%</span></div>';
+    }).join("");
+    var pfHtml="";
+    if(mix){
+      var pfItems=Object.keys(mix.sec).sort(function(a,b){return mix.sec[b]-mix.sec[a];})
+        .map(function(s){return {label:s,pct:mix.sec[s]*100};});
+      var pfDonut=grafiekDonut(pfItems);
+      var pfLegenda=pfItems.map(function(it,i){
+        return '<div style="display:flex;align-items:center;gap:6px;font-size:11.5px">'+
+          '<span style="width:9px;height:9px;border-radius:2px;background:'+GRAFIEK_KLEUREN[i%GRAFIEK_KLEUREN.length]+';flex:none"></span>'+
+          '<span style="flex:1">'+String(it.label).replace(/</g,"&lt;")+'</span>'+
+          '<span class="muted-tekst">'+Math.round(it.pct)+'%</span></div>';
+      }).join("");
+      // gaten: sectoren die de top-20 aanbiedt maar de portefeuille nauwelijks heeft
+      var gaten=topItems.filter(function(it){return (mix.sec[it.label]||0)<0.08;})
+        .map(function(it){return it.label;});
+      pfHtml='<div style="flex:1;min-width:220px"><b style="font-size:13px">Huidige portefeuille</b>'+
+        '<div style="display:flex;gap:12px;align-items:center;margin-top:6px">'+
+        (pfDonut||'<div class="muted-klein">geen koersen om gewichten te berekenen</div>')+'<div style="flex:1">'+(pfDonut?pfLegenda:"")+'</div></div></div>';
+      if(gaten.length)pfHtml+='<div class="muted-klein" style="flex-basis:100%;margin-top:6px">Nog dun bezet en dus interessant om te vullen: '+
+        gaten.map(function(g){return '<b style="color:var(--ink)">'+g.replace(/</g,"&lt;")+'</b>';}).join(" \u00b7 ")+'.</div>';
+      // ETF-alternatief per gat: een passend sectorfonds uit de laatste ETF-vergelijking.
+      // Eerlijk over wat er niet gemeten kan worden: de bronnen geven geen sectorblootstelling
+      // per fonds, dus dit is een naam-match, geen blootstellingsberekening.
+      var hints=aanbevelingEtfHints(gaten);
+      if(hints.length)pfHtml+='<div style="flex-basis:100%;margin-top:6px;font-size:12px">'+
+        hints.map(function(h){
+          var e=h.etf;
+          return '<span class="trap ok" style="margin:2px 4px 2px 0;display:inline-block" '+
+            'title="Naam-match op de sector; de echte dekkingsmeting ernaast komt uit de holdings van Finnhub (gemeten over de openbaar gemaakte posities). Een sectorfonds spreidt binnen de sector over vele aandelen i.p.v. \u00e9\u00e9n los aandeel; TER en top-10-concentratie zeggen of het fonds zelf gespreid is.">'+
+            'ETF voor '+h.sector.replace(/</g,"&lt;")+': '+e.symbol+' \u2014 '+(e.name||"").replace(/</g,"&lt;")+
+            '<span data-dek="'+e.symbol+'" class="muted-klein"></span>'+
+            (e.ter!=null?' \u00b7 TER '+e.ter+'%':'')+
+            (e.top10!=null?' \u00b7 top-10 '+e.top10+'%':'')+
+            (h.keuze>1?' \u00b7 laagste TER van '+h.keuze+' treffers':'')+
+            '</span>';
+        }).join("")+
+        '<div class="muted-klein" style="margin-top:4px">Vergelijk fondsen in het ETF-tabblad; ETF-hints komen uit de laatste vergelijking daar.</div>';
+    }
+    el.innerHTML='<div class="snap" style="display:flex;flex-wrap:wrap;gap:22px">'+
+      '<div style="flex:1;min-width:220px"><b style="font-size:13px">Top-20 sectoren</b>'+
+      '<div style="display:flex;gap:12px;align-items:center;margin-top:6px">'+
+      topDonut+'<div style="flex:1">'+topLegenda+'</div></div></div>'+
+      pfHtml+
+      '</div>';
+    // echte dekkingsmeting per hint-fonds ophalen en in de badge bijschrijven;
+    // sessie-cache houdt het op \u00e9\u00e9n call per fonds, ook bij herberekenen
+    if(typeof hints!=="undefined"&&hints&&hints.length){
+      hints.forEach(function(hh){
+        haalEtfSectorDekking(hh.etf.symbol,hh.sector).then(function(d){
+          if(!d||d.fout)return;
+          var span=document.querySelector('[data-dek="'+hh.etf.symbol+'"]');
+          if(!span)return;
+          if(d.pct==null){span.innerHTML=' \u00b7 dekking onbekend';return;}
+          span.innerHTML=' \u00b7 <b style="color:var(--green)">'+Math.round(d.pct)+'%</b> in deze sector'+
+            ' (gemeten over '+d.n+' holdings'+
+            (d.gedekt<99?', '+Math.round(d.gedekt)+'% met bekende sector':'')+
+            ', Finnhub)';
+        });
+      });
+    }
+  })();
+
+  // ---- tabel ----
+  var kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
+    AANBEVELING_PROFIELEN.map(function(p){return '<th title="'+p.uitleg+'">'+p.naam+'<span class="q">?</span></th>';}).join("")+
+    '<th title="Gemiddelde van de profielscores waarvoor data beschikbaar is - een aandeel moet het op alle profielen goed doen om hier hoog te staan. Minimaal twee profielen met data, anders valt het aandeel weg.">Robuust<span class="q">?</span></th>'+
+    '<th class="l" title="Wat deze kandidaat voor de spreiding van je portefeuille betekent: vult hij een dun bezette sector of een nieuw land aan, of stapel je juist op wat je al hebt?">Mix<span class="q">?</span></th></tr>';
+  var body=top.map(function(r,i){
+    var d=r.d, badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
+    var mb=aanbevelingMixBadge(d,mix);
+    var profiel=r.per.map(function(s){return '<td class="num">'+(s==null?"\u2014":s)+'</td>';}).join("");
+    return '<tr><td class="num">'+(i+1)+'</td>'+
+      '<td class="l"><span class="tk">'+NAAM.toon(d,22)+'</span><span class="mkt '+d.market+'">'+d.market+'</span></td>'+
+      '<td class="l" style="color:var(--muted);font-size:12px">'+(d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||"\u2014")+'</td>'+
+      profiel+
+      '<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+
+      '<td class="l">'+(mb.klasse?'<span class="trap '+mb.klasse+'" style="cursor:help" title="Sectoraandeel in je portefeuille is nu minder dan 8% \u2014 deze kandidaat verbreedt.">'+mb.tekst+'</span>':'<span class="muted-klein">'+mb.tekst+'</span>')+'</td>'+
+      '</tr>';
+  }).join("");
+  $('aanbLijstWrap').innerHTML='<div class="scrollhint">\u2194 veeg horizontaal voor alle kolommen</div>'+
+    '<div class="panel-card tabel-scroll"><table><thead>'+kop+'</thead><tbody>'+body+'</tbody></table></div>'+
+    '<div class="muted-klein" style="margin-top:6px">Posities die je al bezit zijn weggelaten'+
+    (vrij.length<alle.length?' ('+(alle.length-vrij.length)+' van '+alle.length+' gescreende effecten al in bezit)':'')+
+    '. Profielscores lopen via dezelfde scoreketens (incl. volatiliteits- en val-trap-korting) als de screener; "Robuust" is het gemiddelde profielscore. Let op: bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.</div>';
+}
+
 // ---- Sorteerbare tabellen: één module voor screener, ETF en portefeuille ----
 // Elke tabel geeft een extractor (data-k -> sorteerwaarde) en een herlaadfunctie.
 // Zo reageren alle tabbladen identiek op klikken/tikken op de kolomnamen.
@@ -3352,6 +4219,23 @@ var SCREENER_SORT_CFG={
   tekst:["symbol","isin","sector"],
   herlaad:function(){render();tabelSortPijl(document.querySelector('#tab-screener table'),{k:sortKey,dir:sortDir});}
 };
+function dividendCel(d,isFonds){
+  var dy=isFonds?d.yield:d.divYield;
+  var bron=(!isFonds&&d._divBron)?d._divBron:null;
+  if(dy!=null&&!isNaN(+dy)){
+    var v=+dy;
+    if(v>0){
+      var tip='Dividendrendement op jaarbasis, in procent.'+(bron?' Gevonden via: '+bron+'.':'')+
+        (isFonds?'':' Bij dit aandeel is het dividend bekend en telt het volledig mee in de TOTAALrendement-meting en de herbeleggingsruimte van het compounder-profiel.');
+      return '<td class="num" style="cursor:help" title="'+tip+'">'+v.toFixed(1)+'%</td>';
+    }
+    return '<td class="num" style="color:var(--muted);cursor:help" title="De bron meldt expliciet dat dit effect niets uitkeert: rendement nul is een meting, geen ontbrekend gegeven. Het koersrendement is hier het volledige rendement — er wordt niets onderschat in de meetlat.">'+v.toFixed(1)+'%'+
+      '<span style="display:block;font-size:9.5px;color:var(--muted)">geen uitkering</span></td>';
+  }
+  return '<td class="num" style="cursor:help" title="Dividendrendement niet teruggevonden bij de databron. In de accuratesse-meting telt dit effect daardoor alleen het koersrendement — een uitkerend effect wordt daarin onderschat — en het compounder-profiel kan de herbeleggingsruimte niet berekenen.">'+
+    '<span style="color:var(--muted)">\u2014</span>'+
+    '<span style="display:block;font-size:9.5px;color:var(--muted)">onbekend</span></td>';
+}
 function render(){
   buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT); // relatief t.o.v. volledige gescreende set
   // typefilter: holdings vs operationele bedrijven
@@ -3364,10 +4248,13 @@ function render(){
     var o=portfolioOverlapFor(d);
     return !o || o.level==="low"; // sectoroverlap mag blijven, echte dubbelingen niet
   });
-  var rows=source.map(function(d){var t=valueTrap(d);return Object.assign({},d,{_m:momentumScore(d),_v:valuationScore(d),_g:growthScore(d),_q:qualityScore(d),_s:totalScore(d),_trap:t.level,_trapR:t.reason,_dek:dekkingAandeel(d)});});
-  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",dd:"dd",pe:"pe",peg:"peg",pb:"pb",revG:"revG",epsG:"epsG",upside:"upside",_opgehaald:"_opgehaald",qual:"_q",trap:"_trap",score:"_s",altmanZ:"altmanZ",piotroski:"piotroski",divYield:"divYield",mcap:"_mcap"};
+    var rows=source.map(function(d){var t=valueTrap(d);var gtW=VELD.groeiTempo.waarde(d);return Object.assign({},d,{_m:momentumScore(d),_v:valuationScore(d),_g:growthScore(d),_q:qualityScore(d),_s:totalScore(d),_c:compounderScore(d),_gc:gecombineerdeScore(d),_trap:t.level,_trapR:t.reason,_dek:dekkingAandeel(d),_tempo:(gtW?gtW.v:null)});});
+  var volLijst=rows.map(function(d){return d.vol;}).filter(function(v){return v!=null;}).sort(function(a,b){return a-b;});
+  var medVol=volLijst.length?volLijst[Math.floor(volLijst.length/2)]:null;
+  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",revG:"revG",epsG:"epsG",upside:"upside",_opgehaald:"_opgehaald",tempo:"_tempo",qual:"_q",trap:"_trap",score:"_s",altmanZ:"altmanZ",piotroski:"piotroski",divYield:"divYield",mcap:"_mcap"};
   var k=km[sortKey]||"_s";
   rows.sort(function(a,b){var x=a[k],y=b[k];if(typeof x==="string")return sortDir*x.localeCompare(y);if(x==null)x=-Infinity;if(y==null)y=-Infinity;return sortDir*(x-y);});
+  renderScoreVerdeling('scoreVerdelingWrap',rows);
   $('tbody').innerHTML=rows.map(function(d){
     var badge=scoreBadge(d._s);
     var trap=d._trap===2?trapBadge("danger","val-trap",d._trapR):d._trap===1?trapBadge("warn","let op",d._trapR):trapBadge("ok","consistent",d._trapR);
@@ -3394,7 +4281,18 @@ function render(){
       '<td class="num"'+(d.priceDerived?' title="Afgeleid uit marktwaarde \u00f7 aantal aandelen (Eulerpool levert geen koersfeed). Slotkoers van de laatste update, in '+(d.currency||"lokale valuta")+'." style="cursor:help"':'')+'>'+
         fmt(d.price)+(d.priceDerived?'<span style="font-size:8px;color:var(--muted)">*</span>':'')+'</td>'+
       '<td class="num '+cls(d.chg)+'">'+signed(d.chg)+'</td>'+
-      '<td class="num '+cls(d.mom1m)+'">'+signed(d.mom1m)+'</td>'+
+      '<td class="num '+cls(d.mom1m)+'">'+signed(d.mom1m)+
+        (d.mom121!=null||d.patroon!=null||d.bollZ!=null
+          ?'<span style="display:block;font-size:9.5px;color:var(--muted)" '+
+            'title="Kortetermijn-signalen uit de eigen koersreeks (geen extra API-calls). 12-1 momentum (Jegadeesh & Titman 1993): rendement over \u00f9 12 maanden met de laatste 30 dagen overgeslagen. Patroon-score: candlestick-patronen op de laatste bars (50 = geen patroon, bullish engulfing/hammer +25, bearish engulfing -25). Bollinger z: slotkoers t.o.v. het 20-daagse gemiddelde in 2σ-eenheden (\u00b11 = op de band). Kandidaat-factoren buiten de weging, getoetst via de accuratessemeting.">'+
+            (d.mom121!=null?'12\u22121 '+(d.mom121>0?"+":"")+d.mom121+'%':'')+
+            ((d.mom121!=null&&d.patroonNaam)?' \u00b7 ':'')+
+            (d.patroonNaam?d.patroonNaam:'')+
+            ((d.bollZ!=null&&(d.mom121!=null||d.patroonNaam))?' \u00b7 ':'')+
+            (d.bollZ!=null?'z '+d.bollZ:'')+
+            '</span>'
+          :"")+
+      '</td>'+
       (function(){
         var v=d.dd!=null?signed(d.dd):'\u2014';
         var lbl='';
@@ -3409,11 +4307,27 @@ function render(){
         }
         return '<td class="num '+cls(d.dd)+'">'+v+lbl+'</td>';
       })()+
+      (function(){
+        if(d.vol==null)return '<td class="num">\u2014</td>';
+        var lbl=medVol!=null?(d.vol<medVol?'<span style="display:block;font-size:9.5px;color:var(--muted)">rustig</span>':'<span style="display:block;font-size:9.5px;color:var(--muted)">beweeglijk</span>'):'';
+        var vs=volScore(d);
+        var lbl2=vs!=null?'<span style="display:block;font-size:9.5px;color:var(--muted)" title="Score uit de jaarvolatiliteit (10%=100, 35%=50, 60%=0), nog steeds een kandidaat-factor buiten de weging. De hoge-volatiliteitsstaart kómt wèl in de totaalscore: boven ~30% jaarvolatiliteit loopt de score een risicokorting op tot max 20% (bij 45% of hoger), drievoudig bevestigd in de accuratessemetingen.">vol-score '+vs+'</span>':'';
+        return '<td class="num" title="Jaarlijkse koersvolatiliteit uit de koershistorie v&oacute;&oacute;r dit moment (trailing, dus niet over de houdperiode). In de accuratessemeting presteerde de laagst volatiele kwintiel duidelijk het best: de laag-vol anomalie.">'+d.vol.toFixed(1)+lbl+lbl2+'</td>';
+      })()+
       '<td class="num">'+fmt(d.pe)+'</td>'+
       '<td class="num">'+(d.peg==null?"\u2014":d.peg.toFixed(2))+'</td>'+
       '<td class="num">'+fmt(d.pb)+'</td>'+
+      dividendCel(d,false)+
       '<td class="num '+cls(d.revG)+'">'+signed(d.revG)+'</td>'+
       '<td class="num '+cls(d.epsG)+'">'+signed(d.epsG)+'</td>'+
+      (function(){
+        var w=VELD.groeiTempo.waarde(d);
+        var tip=VELD.groeiTempo.uitleg(d);
+        if(!w)return '<td class="num">\u2014</td>';
+        return '<td class="num '+VELD.groeiTempo.kleur(d)+'" title="'+tip.replace(/"/g,"&quot;")+'" style="cursor:help">'+
+          VELD.groeiTempo.tekst(d)+
+          '<span style="display:block;font-size:9.5px;color:var(--muted)">'+(w.v>0?"+":"")+w.v.toFixed(1)+"%/j"+(w.impl?" (markt)":"")+'</span></td>';
+      })()+
       '<td class="num" title="'+
         (d.aaqs!=null?'AAQS: '+d.aaqs+'/10 \u00b7 ':'')+
         (d.roce!=null?'ROCE: '+d.roce+'% \u00b7 ':'')+
@@ -3432,7 +4346,16 @@ function render(){
         var txt=VELD.ingeprijsd.tekst(d);
         return '<td class="num '+cls+'"'+(tip?' title="'+tip.replace(/"/g,"&quot;")+'" style="cursor:help"':'')+'>'+txt+'</td>';
       })()+
-      '<td>'+trap+'</td>'+
+      '<td>'+trap+
+        (d.beneishM!=null||d.montierC!=null
+          ?'<span style="display:block;font-size:9.5px;color:'+(d.beneishM!=null&&d.beneishM>-1.78?'var(--red)':'var(--muted)')+';cursor:help" '+
+            'title="Beneish M-score (1999): acht jaar-op-jaar-ratio\'s die winstmanipulatie meten; boven -1.78 = waarschijnlijke manipulator. Montier C-score (2008): zes vlaggen van agressieve boekhouding (0-6). Beide berekend uit twee fiscale jaren ruwe balans-/cashflowposten uit het sleutelloze SEC EDGAR-archief (VS); bij Europese aandelen ontbreken ze. Kandidaat-factoren buiten de weging, getoetst via de accuratessemeting.">'+
+            (d.beneishM!=null?'M '+d.beneishM+(d.beneishM>-1.78?' \u26a0':''):'')+
+            (d.beneishM!=null&&d.montierC!=null?' \u00b7 ':'')+
+            (d.montierC!=null?'C '+d.montierC+'/6'+(d.montierC>=5?' \u26a0':''):'')+
+            '</span>'
+          :"")+
+      '</td>'+
       opgehaaldCel(d._opgehaald,true)+
       scoreCel(d._s,badge,dekkingBadge(d._dek))+
     '</tr>';
@@ -3628,6 +4551,7 @@ function universeNeedsKey(){
 
 // lokale filter op de verrijkte data, met jouw criteria
 function passesFilters(d){
+  if(!d)return false;
   var mcap=(+$('mcap').value||0)*1e9;
   var pemax=+$('pemax').value;
   var divYieldMin=+$('divYieldMin').value || 0;
@@ -3641,8 +4565,10 @@ function passesFilters(d){
   // P/E filter
   if(!isNaN(pemax) && d.pe!=null && d.pe>pemax) return false;
   
-  // Dividend filter
-  if(divYieldMin > 0 && d.divYield != null && d.divYield < divYieldMin) return false;
+  // Dividend filter: onbekend dividend is niet "hoger dan de grens" \u2014 bij een
+  // actieve filterdrempel vallen onbekende dividenden dus ook weg, anders sijpelt
+  // precies de groep die de meting niet kan zien door de selectie heen
+  if(divYieldMin > 0 && (d.divYield == null || d.divYield < divYieldMin)) return false;
   
   // Altman Z filter
   if(altmanZMin > 0 && d.altmanZ != null && d.altmanZ < altmanZMin) return false;
@@ -3719,6 +4645,18 @@ function getJson(url){
 var DATA_CACHE_TTL=12*60*60*1000;
 var DATA_CACHE= {};
 function dataCacheKey(sym){ return (sym||"").toUpperCase().replace(/[^A-Z0-9.:]/g,""); }
+// Samenvoegen in plaats van vervangen: een net opgehaald aandeel mag niet uit het
+// geheugen verdwijnen omdat de opslag nog niet is bijgeschreven. Dat schrijven is
+// 1,5 s uitgesteld, dus een tweede screening binnen die tijd verloor anders alles
+// wat de eerste run zojuist had opgehaald.
+function dataCacheSamenvoegen(bron){
+  Object.keys(bron||{}).forEach(function(k){
+    var e=bron[k];
+    if(!e||!e.d)return;
+    if(!DATA_CACHE[k]||(e.ts||0)>(DATA_CACHE[k].ts||0))DATA_CACHE[k]=e;
+  });
+  return DATA_CACHE;
+}
 function dataCacheLoad(){
   return LS.get('dataCache').then(function(r){
     var lokaal={};
@@ -3726,19 +4664,12 @@ function dataCacheLoad(){
     if(typeof FB!="undefined"&&FB.user&&FB.ready){
       return FB.db.collection("users").doc(FB.user.uid).get().then(function(doc){
         var cloud=(doc.exists?doc.data().dataCache:null)||{};
-        var merger={};
-        Object.keys(cloud).forEach(function(k){
-          if(!merger[k]||(cloud[k].ts||0)>(merger[k].ts||0))merger[k]=cloud[k];
-        });
-        Object.keys(lokaal).forEach(function(k){
-          if(!merger[k]||(lokaal[k].ts||0)>(merger[k].ts||0))merger[k]=lokaal[k];
-        });
-        DATA_CACHE=merger;
-        return merger;
-      }).catch(function(){ DATA_CACHE=lokaal; return lokaal; });
+        dataCacheSamenvoegen(cloud);
+        return dataCacheSamenvoegen(lokaal);
+      }).catch(function(){ return dataCacheSamenvoegen(lokaal); });
     }
-    DATA_CACHE=lokaal; return lokaal;
-  }).catch(function(){ DATA_CACHE={}; return {}; });
+    return dataCacheSamenvoegen(lokaal);
+  }).catch(function(){ return DATA_CACHE; });
 }
 var dataCacheSaveTimer=null;
 function dataCacheSave(){
@@ -3783,8 +4714,8 @@ function dataCachePut(sym,d){
 // alleen de velden bewaren die nodig zijn om de tabel opnieuw te tonen,
 // anders loop je bij grote screenings tegen de opslaglimiet van de browser aan
 var RUN_FIELDS=['symbol','name','isin','market','sector','price','chg','mom1m','dd','pe','peg','pb',
-  'revG','epsG','roe','margin','de','piotroski','altmanZ','altmanZone','beneishFlag','roicSpread',
-  'peVsHist','aaqs','roce','profitContinuity','expectedReturn','upside','fairValue','fairLow','fairHigh',
+  'revG','epsG','roe','margin','de','piotroski','altmanZ','altmanZone','beneishFlag','beneishM','montierC','roicSpread',
+  'peVsHist','aaqs','roce','profitContinuity','expectedReturn','upside','fairValue','fairLow','fairHigh','mom121','patroon','patroonNaam','bollZ',
   'impliedGrowth','upsideSource','vol','ter','aum','holdings','top10','yield','trackingIndex',
   'isLeveraged','isInverse','_mcap','_src'];
 function slimRun(data){
@@ -4237,8 +5168,8 @@ function enrichSingle(symbol,key){
 }
 
 // Goedkope vooranalyse: 1 call per aandeel, alleen koers + dagverandering
-function quoteOnly(symbol,key){
-  var src=currentSource();
+function quoteOnly(symbol,key,srcOverride){
+  var src=srcOverride||currentSource();
   if(src==="finnhub"){
     return getJson(FINNHUB_BASE+"/quote?symbol="+encodeURIComponent(symbol)+"&token="+key)
       .then(function(q){
@@ -4264,15 +5195,30 @@ function quoteOnly(symbol,key){
 }
 
 // koers ophalen zonder de call-telling van de volledige analyse: 1 call, elke bron
-function quoteOnlyCached(symbol,key){
-  var src=currentSource();
-  if(src==="finnhub"&&MULTI_KEYS.finnhub)return quoteOnly(symbol,MULTI_KEYS.finnhub);
-  if(src==="eodhd"&&MULTI_KEYS.eodhd)return quoteOnly(symbol,MULTI_KEYS.eodhd);
-  if((src==="fmp"||!MULTI_KEYS.finnhub)&&MULTI_KEYS.fmp)return quoteOnly(symbol,MULTI_KEYS.fmp);
-  if(MULTI_KEYS.finnhub)return quoteOnly(symbol,MULTI_KEYS.finnhub);
+function koersBronVoor(symbol){
+  if(typeof multiEnabled==="function" && multiEnabled()){
+    var order=sourceOrderFor(symbol).filter(function(s){return s!=="eulerpool"&&MULTI_KEYS[s];});
+    if(order.length)return {src:order[0],key:MULTI_KEYS[order[0]],bron:"instellingen"};
+  }
   var los=$('apikey')?$('apikey').value.trim():"";
-  if(los)return quoteOnly(symbol,los);
-  return Promise.reject({kind:"config",msg:"geen bron voor een verse koers"});
+  if(los)return {src:currentSource(),key:los,bron:"losse-sleutel"};
+  var nodig=sourceOrderFor(symbol).filter(function(s){return s!=="eulerpool"&&MULTI_KEYS[s];});
+  if(nodig.length)return {src:nodig[0],key:MULTI_KEYS[nodig[0]],bron:"instellingen"};
+  return null;
+}
+function quoteOnlyCached(symbol,key){
+  var bron=koersBronVoor(symbol);
+  if(!bron)return Promise.reject({kind:"config",msg:"geen koersbron voor "+symbol+" \u2014 vul een sleutel in bij Instellingen"});
+  return quoteOnly(symbol,bron.key,bron.src);
+}
+// koers voor de vooranalyse: 1 call, tien minuten hergebruik (zie KOERSCACHE)
+function vooranalyseQuote(symbol,key){
+  var uit=KOERSCACHE.get(symbol);
+  if(uit)return Promise.resolve(uit);
+  return quoteOnlyCached(symbol,key).then(function(q){
+    KOERSCACHE.put(q);
+    return q;
+  });
 }
 
 // --- Finnhub: 2 calls (quote + basic financials). VS-symbolen zonder suffix. ---
@@ -4448,7 +5394,7 @@ function run(){
   var st=$('status');
   if(!key && !(multiEnabled()&&(MULTI_KEYS.finnhub||MULTI_KEYS.eulerpool||MULTI_KEYS.eodhd||MULTI_KEYS.fmp))){
     setStatus(st,'Geen databron beschikbaar \u2014 vul minstens \u00e9\u00e9n sleutel in bij <b>Instellingen</b>.',true);
-    CURRENT=[];DEMO_ACTIVE=false;render();return;
+    CURRENT=[];render();return;
   }
   var needKey=(typeof universeNeedsKey==="function")?universeNeedsKey():null;
   if(needKey){ setStatus(st,'\u26a0\ufe0f '+needKey,true); return; }
@@ -4494,7 +5440,6 @@ function run(){
   // bron en kosten bepalen via de centrale BRON-module, niet via het verborgen source-veld
   var cacheKlaar=dataCacheLoad();
   var throttle=BRON.throttle(universe);
-  var CALLS_FULL=Math.max.apply(null,universe.slice(0,20).map(function(s){return BRON.kosten(s);}).concat([2]));
   var state={dayLimit:null,skipped:[],redenen:{}};
   // vooraf melden welke bron gebruikt wordt, zodat verrassingen uitblijven
   var bronnenInGebruik={};
@@ -4514,7 +5459,8 @@ function runQueue(symbols,callsPer,fetchFn,label){
     // ETF-rij, zodat alle tabbladen dezelfde ophaalmethodiek delen.
     var PARALLEL=throttle?5:8;
     var items=symbols.map(function(s){
-      return {sym:s,callsPer:callsPer,haal:function(){return fetchFn(s,key);}};
+      var kosten=(typeof callsPer==="function")?callsPer(s):callsPer;
+      return {sym:s,callsPer:kosten,haal:function(){return fetchFn(s,key);}};
     });
     return OPHAALPOOL.loop(items,{
       parallel:PARALLEL,
@@ -4547,11 +5493,14 @@ function runQueue(symbols,callsPer,fetchFn,label){
   if(useFunnel){
     setStatus(st,null,false);
     var allesAan=$('volledigeAnalyse')&&$('volledigeAnalyse').checked;
-    st.textContent="Vooranalyse: dagmomentum scannen voor "+universe.length+" aandelen (1 call per aandeel)"+
+    st.textContent="Vooranalyse: dagmomentum scannen voor "+universe.length+" aandelen (hooguit 1 call per aandeel; recente koersen uit de cache)"+
       (allesAan?" \u2014 daarna gaan ze allemaal door naar de volledige analyse":"")+"\u2026";
-    stage1=runQueue(universe,1,quoteOnly,"Vooranalyse").then(function(quotes){
+    stage1=runQueue(universe,function(s){return KOERSCACHE.get(s)?0:1;},vooranalyseQuote,"Vooranalyse").then(function(quotes){
       // rangschik op dagverandering, neem de top (3x de toonlimiet, min 40)
       var keep=Math.max(limit*3,40);
+      if(!quotes.length){
+        return [];
+      }
       if(currentMode()==='herstel'){
         // grootste dalers eerst: op 52w-daling indien beschikbaar (FMP), anders op dagdaling
         quotes.sort(function(a,b){
@@ -4574,7 +5523,7 @@ function runQueue(symbols,callsPer,fetchFn,label){
     // cache eerst inlezen (browser + cloud) voordat de keten calls gaat doen;
     // cache-hits kosten geen calls en geen wachttijd
     return cacheKlaar.then(function(){
-      return runQueue(symbols,CALLS_FULL,enrich,"Volledige analyse");
+      return runQueue(symbols,function(s){return dataCacheGet(s)?1:BRON.kosten(s);},enrich,"Volledige analyse");
     });
   }).then(function(all){
     // Mislukte aanroepen leveren undefined op. Zonder deze filter struikelt de verwerking
@@ -4634,6 +5583,9 @@ function runQueue(symbols,callsPer,fetchFn,label){
     return metVerrassing.then(function(){ return all; });
   }).then(function(all){
     if(!all)return;
+    // sleutelloos archief: EDGAR-jaren (Beneish/Montier) en naam/sector-verification
+    // zolang de sockets draaiden - kost geen API-call, loopt op eigen data
+    return verrijkMetSleutelloos(all).then(function(all){
     ALLE_ANALYSES=all.slice();          // ongefilterd, voor momentopnamen
     var passed=all.filter(passesFilters);
     SCORESET=passed.slice();
@@ -4706,6 +5658,7 @@ function runQueue(symbols,callsPer,fetchFn,label){
       saveLastRun('stocks',data,params);                          // meest recente, ongeacht universum
       if(params&&params.exchange) saveLastRun('stocks_'+params.exchange,data,params); // en per universum
     }
+    });   // einde verrijkMetSleutelloos
   }).catch(function(fout){
     // Vangnet voor de hele screeningsketen. Zonder dit breekt de keten stil af bij een
     // onverwachte fout en blijft de laatste voortgangsmelding staan: de tool lijkt dan
@@ -4729,18 +5682,19 @@ function runQueue(symbols,callsPer,fetchFn,label){
 }
 
 $('run').onclick=run;
-if($('demo'))$('demo').onclick=function(){DEMO_ACTIVE=true;CURRENT=DEMO;render();};
+if($('aanbVervers'))$('aanbVervers').onclick=function(){renderAanbevelingen();};
+if($('aanbCsv'))$('aanbCsv').onclick=function(){exportAanbevelingenCsv();};
 $('csv').onclick=function(){
   if(!CURRENT.length){setStatus($('status'),'Niets te exporteren \u2014 draai eerst een screening.',false);return;}
   buildPeers(SCORESET&&SCORESET.length?SCORESET:CURRENT);
-  var head=["symbool","isin","naam","markt","sector","koers","dag_pct","momentum_1m","daling_52w_pct","pe","peg","koers_boekwaarde","omzetgroei_pct","winstgroei_pct","roe_pct","marge_pct","schuld_ev","score_momentum","score_waardering","score_groei","score_kwaliteit","potentieel_pct","valtrap","totaalscore"];
-  function esc(v){if(v==null)return"";var s=String(v);return /[",;\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
+  var head=["symbool","isin","naam","markt","sector","koers","dag_pct","momentum_1m","daling_52w_pct","pe","peg","koers_boekwaarde","dividend_pct","omzetgroei_pct","winstgroei_pct","groei_tempo_pct_jaar","verdubbeling_winst_jaar","roe_pct","marge_pct","schuld_ev","score_momentum","score_waardering","score_groei","score_kwaliteit","potentieel_pct","valtrap","totaalscore"];
   var rows=CURRENT.map(function(d){
     var t=valueTrap(d);
-    return [d.symbol,isinOf(d),d.name,d.market,d.sector,d.price,d.chg,d.mom1m,d.dd,d.pe,d.peg,d.pb,d.revG,d.epsG,d.roe,d.margin,d.de,
+    var gtW=VELD.groeiTempo.waarde(d);
+    return [d.symbol,isinOf(d),d.name,d.market,d.sector,d.price,d.chg,d.mom1m,d.dd,d.pe,d.peg,d.pb,d.divYield,d.revG,d.epsG,(gtW?gtW.v:null),VELD.groeiTempo.verdubbeling(gtW),d.roe,d.margin,d.de,
       momentumScore(d),valuationScore(d),growthScore(d),qualityScore(d),
       (d.upside!=null?d.upside:(d.expectedReturn!=null?d.expectedReturn:null)),
-      (t.level===2?"val-trap":t.level===1?"let op":"consistent"),totalScore(d)].map(esc).join(";");
+      (t.level===2?"val-trap":t.level===1?"let op":"consistent"),totalScore(d)].map(csvEsc).join(";");
   });
   var csv="\ufeff"+head.join(";")+"\n"+rows.join("\n"); // BOM voor Excel, puntkomma voor EU-locale
   var blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
@@ -4968,7 +5922,7 @@ LS.get('eulerMetrics').then(function(r){
   if(r&&r.value==="1"){EULER_METRICS=true;var e=$('eulerMetrics');if(e)e.checked=true;}
 }).catch(function(){});
 LS.get('eulerFund').then(function(r){
-  if(r&&r.value==="0"){EULER_FUNDAMENTALS=false;var e=$('eulerFundamentals');if(e)e.checked=false;}
+  if(r&&r.value==="0"){EULER_FUNDAMENTALS=false;}
 }).catch(function(){});
 if($('saveAllKeys'))$('saveAllKeys').onclick=saveAllKeys;
 if($('testKeys'))$('testKeys').onclick=testAllKeys;
@@ -5058,24 +6012,6 @@ function indexGroupOf(sym){
   return null;
 }
 
-var ETF_DEMO=[
-  {symbol:"VOO",  name:"Vanguard S&P 500",        aum:520, ter:0.03, holdings:503,  top10:35.2, yield:1.3, chg:0.4, return5Y:12.5, return3Y:9.8, inceptionDate:"2010-09-07", vol:15.2, sharpe:1.2},
-  {symbol:"VTI",  name:"Vanguard Total Stock Mkt", aum:410, ter:0.03, holdings:3700, top10:26.1, yield:1.3, chg:0.5, return5Y:11.8, return3Y:8.5, inceptionDate:"2001-05-24", vol:16.1, sharpe:1.1},
-  {symbol:"SPY",  name:"SPDR S&P 500",             aum:560, ter:0.09, holdings:503,  top10:35.2, yield:1.2, chg:0.4, return5Y:12.2, return3Y:9.5, inceptionDate:"1993-01-22", vol:15.0, sharpe:1.3},
-  {symbol:"QQQ",  name:"Invesco Nasdaq 100",       aum:300, ter:0.20, holdings:101,  top10:51.4, yield:0.5, chg:0.9, return5Y:18.2, return3Y:12.3, inceptionDate:"1999-03-10", vol:22.5, sharpe:1.5},
-  {symbol:"VXUS", name:"Vanguard Total Intl Stock",aum:80,  ter:0.07, holdings:8600, top10:11.3, yield:2.8, chg:-0.2, return5Y:7.2, return3Y:5.1, inceptionDate:"2011-01-26", vol:18.3, sharpe:0.9},
-  {symbol:"VEA",  name:"Vanguard FTSE Developed",  aum:135, ter:0.05, holdings:3900, top10:12.0, yield:2.6, chg:-0.1, return5Y:6.8, return3Y:4.8, inceptionDate:"2007-07-20", vol:17.5, sharpe:0.85},
-  {symbol:"VWO",  name:"Vanguard FTSE Emerging",   aum:85,  ter:0.08, holdings:5600, top10:24.5, yield:2.9, chg:-0.5, return5Y:5.1, return3Y:3.2, inceptionDate:"2005-03-04", vol:21.8, sharpe:0.7},
-  {symbol:"IWM",  name:"iShares Russell 2000",     aum:65,  ter:0.19, holdings:1960, top10:4.5,  yield:1.1, chg:0.7, return5Y:8.9, return3Y:6.2, inceptionDate:"2000-05-22", vol:20.1, sharpe:0.95},
-  {symbol:"SCHD", name:"Schwab US Dividend Eq.",   aum:60,  ter:0.06, holdings:104,  top10:41.0, yield:3.4, chg:0.2, return5Y:10.2, return3Y:7.8, inceptionDate:"2011-10-11", vol:14.8, sharpe:1.0},
-  {symbol:"VYM",  name:"Vanguard High Div Yield",  aum:55,  ter:0.06, holdings:530,  top10:18.7, yield:2.9, chg:0.3, return5Y:9.8, return3Y:7.2, inceptionDate:"2006-11-10", vol:13.5, sharpe:1.1},
-  {symbol:"ARKK", name:"ARK Innovation",           aum:6,   ter:0.75, holdings:35,   top10:55.0, yield:0.0, chg:-1.8, return5Y:3.2, return3Y:-5.1, inceptionDate:"2014-10-31", vol:35.2, sharpe:0.4},
-  {symbol:"XLK",  name:"Technology Select SPDR",   aum:75,  ter:0.09, holdings:65,   top10:65.2, yield:0.6, chg:1.1, return5Y:15.3, return3Y:11.8, inceptionDate:"1998-12-16", vol:19.8, sharpe:1.25},
-  {symbol:"XLF",  name:"Financial Select SPDR",    aum:45,  ter:0.09, holdings:73,   top10:52.0, yield:1.6, chg:0.3, return5Y:10.5, return3Y:8.1, inceptionDate:"1998-12-16", vol:16.2, sharpe:1.05},
-  {symbol:"XLE",  name:"Energy Select SPDR",       aum:35,  ter:0.09, holdings:23,   top10:75.0, yield:3.2, chg:-0.6, return5Y:8.7, return3Y:5.9, inceptionDate:"1998-12-16", vol:23.4, sharpe:0.88},
-  {symbol:"BND",  name:"Vanguard Total Bond Mkt",  aum:110, ter:0.03, holdings:11000,top10:8.2,  yield:4.1, chg:0.1, return5Y:3.1, return3Y:2.4, inceptionDate:"2007-04-03", vol:8.2, sharpe:0.6},
-  {symbol:"AGG",  name:"iShares Core US Aggregate",aum:105, ter:0.03, holdings:12500,top10:7.8,  yield:4.0, chg:0.1, return5Y:2.9, return3Y:2.2, inceptionDate:"2003-09-22", vol:7.9, sharpe:0.55},
-];
 var ETF_PEERS=null;
 function buildEtfPeers(set){
   ETF_PEERS={ter:set.map(function(d){return d.ter;}),holdings:set.map(function(d){return d.holdings;}),
@@ -5167,7 +6103,9 @@ function getEtfCategoryWeights(category) {
 }
 
 function etfWeights(){
-  var wc=+$('ewc').value,wd=+$('ewd').value,wl=+$('ewl').value,wt=+$('ewt').value;var s=wc+wd+wl+wt||1;
+  var wc=+$('ewc').value,wd=+$('ewd').value,wl=+$('ewl').value,wt=+$('ewt').value;
+  var s=wc+wd+wl+wt;
+  if(!(s>0))return Object.assign({},ETF_STANDAARD_WEGING);
   return {wc:wc/s,wd:wd/s,wl:wl/s,wt:wt/s};
 }
 function etfTotalScore(d){
@@ -5192,9 +6130,45 @@ function etfTotalScore(d){
   var sharpeScore = etfSharpeScore(d);
   var riskAdjScore = (volScore * 0.075 + sharpeScore * 0.075);
   
-  var s = Math.round(baseScore + riskAdjScore);
+  // risico-correctie binnen de weging houden: de basisscore weegt al 100%, dus
+  // optellen bij 15% schaalde de fondsscore op tot 115% \u2013 fondsen clampeden tegen
+  // de 100 en verloren rangorde, en bij custom regelaars bleef de risico-bijdrage
+  // toch altijd 15 punten zodat de sliders effectief minder invloed kregen
+  var s = Math.round((baseScore + riskAdjScore)/1.15);
   if(d.isLeveraged||d.isInverse) s=Math.round(s*0.5); // ongeschikt om lang aan te houden
   return clampScore(s);
+}
+// Compounder-profiel voor fondsen: geen winst of ROE, dus een eigen, eerlijke maatstaf.
+// Wat er bij een fonds wél compoundeert (en in onderzoek onderbouwd is): lage kosten
+// (die annually van het rendement afgaan en het compoundingsrem voortdurend verkleinen),
+// herbeleggende uitkeringsvorm (dividenden worden intern herbelegd — het rendement-op-
+// rendement gebeurt automatisch en zonder Belgische roerende voorheffing), risico-
+// gecorrigeerd rendement (Sharpe) en persistentie van het track record. Ontbrekende
+// onderdelen vallen weg uit de weging, niet invullen.
+function etfCompounderScore(d){
+  if(d.isLeveraged||d.isInverse)return 25; // dagelijkse herbalancering vernietigt compoundering
+  var parts=[],sum=0;
+  parts.push([etfCostScore(d),0.30]);sum+=0.30;
+  var vorm=uitkeringsvorm(d);
+  if(vorm!=null){parts.push([vorm==="herbeleggend"?100:55,0.20]);sum+=0.20;}
+  var sh=etfSharpeScore(d);
+  if(d.sharpe!=null){parts.push([sh,0.25]);sum+=0.25;}
+  var tr=etfTrackScore(d);
+  if(d.return5Y!=null||d.return3Y!=null||d.inceptionDate){parts.push([tr,0.25]);sum+=0.25;}
+  var s=0;parts.forEach(function(p){s+=p[0]*p[1];});
+  return clampScore(Math.round(s/sum));
+}
+function etfCompounderDetail(d){
+  if(d.isLeveraged||d.isInverse)return 'Hefboom/invers fonds: dagelijkse herbalancering maakt langetermijnscompoundering onmogelijk.';
+  var vorm=uitkeringsvorm(d);
+  return 'Kosten: '+(d.ter!=null?d.ter+'% per jaar \u2014 het enige cijfer dat met zekerheid van je compoundingsvoet afgaat':'onbekend')+' \u00b7 '+
+    (vorm?'uitkeringsvorm: '+vorm+(vorm==="herbeleggend"?' — dividenden worden intern herbelegd, het rendement-op-rendement gebeurt automatisch':' — dividenden komen op de rekening en moeten zelf herbelegd worden'):'uitkeringsvorm onbekend')+' \u00b7 '+
+    (d.sharpe!=null?'Sharpe: '+d.sharpe+' (risico-gecorrigeerd rendement) \u00b7 ':'')+
+    (d.return5Y!=null?'rendement 5 jaar: '+d.return5Y+'% \u00b7 ':(d.return3Y!=null?'rendement 3 jaar: '+d.return3Y+'% \u00b7 ':''))+
+    'schaal: 30% kosten, 20% uitkeringsvorm, 25% risico-gecorrigeerd rendement, 25% track record.';
+}
+function etfGecombineerdeScore(d){
+  return clampScore(Math.round((etfTotalScore(d)+etfCompounderScore(d))/2));
 }
 var ETF_CURRENT=[];
 function etfCloseRisk(d){
@@ -5303,12 +6277,13 @@ function renderEtf(){
   }).map(function(d){
     var s=etfTotalScore(d);
     var det=(typeof etfPortfolioScore==="function")?etfPortfolioScore(d):null;
-    return Object.assign({},d,{_s:(s==null?null:s),_dek:det?det.basedOn:null});
+    return Object.assign({},d,{_s:(s==null?null:s),_c:etfCompounderScore(d),_gc:etfGecombineerdeScore(d),_dek:det?det.basedOn:null});
   });
   if(ETF_SORT&&ETF_SORT.k){
     var kk=ETF_SORT.k==="score"?"_s":ETF_SORT.k;
     rows.sort(function(a,b){return tabelSortVergelijk(a[kk],b[kk],ETF_SORT.dir||-1);});
   }else rows.sort(function(a,b){return b._s-a._s;});
+  renderScoreVerdeling('etfScoreVerdelingWrap',rows);
   $('etfBody').innerHTML=rows.map(function(d){
     var badge=scoreBadge(d._s);
     var risk=etfCloseRisk(d);
@@ -5326,7 +6301,7 @@ function renderEtf(){
       '<td class="num">'+num(d.ter,function(v){return v.toFixed(2)+"%";})+'</td>'+
       '<td class="num">'+num(d.holdings,function(v){return v.toLocaleString();})+'</td>'+
       '<td class="num">'+num(d.top10,function(v){return v.toFixed(1)+"%";})+'</td>'+
-      '<td class="num">'+num(d.yield,function(v){return v.toFixed(1)+"%";})+'</td>'+
+      dividendCel(d,true)+
       '<td class="num">'+num(d.weightedPe,function(v){return v.toFixed(1);})+'</td>'+
       '<td class="num"'+(d.maxDd!=null?' title="Grootste terugval 3 jaar: '+d.maxDd+'%'+(d.sharpe!=null?" \u00b7 Sharpe 1j: "+d.sharpe:"")+'" style="cursor:help"':'')+'>'+num(d.vol,function(v){return v.toFixed(1)+"%";})+'</td>'+
       '<td class="num '+(d.chg>0?"pos":d.chg<0?"neg":"")+'">'+num(d.chg,function(v){return (v>0?"+":"")+v.toFixed(1)+"%";})+'</td>'+
@@ -5335,6 +6310,77 @@ function renderEtf(){
     '</tr>';
   }).join("");
 }
+// ---- Sleutelloos statisch archief: SEC EDGAR + FinanceDatabase, gebakken door een nightly action ----
+// data/sleutelloos-archief.json wordt elke nacht gebakken door .github/workflows/archief.yml
+// (scripts/maal-archief.js): SEC EDGAR companyfacts (VS-fundamenten, publiek domein, geen
+// sleutel) levert twee fiscale jaren ruwe balans-/cashflowposten per VS-ticker - precies
+// de posten die Eulerpool-metrics niet geeft en waarvoor Beneish/Montier gebouwd zijn.
+// FinanceDatabase (MIT, ruwe CSV's op GitHub) levert naam/sector/land/ISIN per ticker.
+// Zelfde origin dus geen CORS-probleem, en bij een falende bakrononde blijft het vorige
+// bestand gewoon staan (last-good): een leeg of half bestand wordt nooit gepubliceerd.
+// Dit is een aanvulling op de reguliere bronnen, geen vervanging: de API-sockets blijven
+// de primaire route, het archief vult de posten aan die zij niet leveren.
+var SLEUTELLOOS_ARCHIEF=null, SLEUTELLOOS_GEHAALD=false;
+function laadSleutelloosArchief(){
+  if(SLEUTELLOOS_GEHAALD)return Promise.resolve(SLEUTELLOOS_ARCHIEF);
+  SLEUTELLOOS_GEHAALD=true;
+  SLEUTELLOOS_ARCHIEF=fetch('data/sleutelloos-archief.json').then(function(r){
+    if(!r.ok)return null;
+    return r.json();
+  }).catch(function(){return null;}).then(function(j){
+    SLEUTELLOOS_ARCHIEF=j;
+    return j;
+  });
+  return SLEUTELLOOS_ARCHIEF;
+}
+// verrijkt een set screeningsrijen met het archief: naam/sector/land waar de reguliere
+// bronnen niets gaven, en de ruwe EDGAR-jaren waaruit beneishMScore/montierCScore rekenen.
+// De afgeleide velden worden hier berekend en op de rij gezet, zodat opslag (RUN_FIELDS,
+// kerndata) en weergave overal op dezelfde getallen werken.
+function verrijkMetSleutelloos(rijen){
+  return laadSleutelloosArchief().then(function(a){
+    if(!a)(a={});
+    (rijen||[]).forEach(function(d){
+      if(!d||!d.symbol)return;
+      var rec=(a.fundamentals||{})[String(d.symbol).toUpperCase()]||null;
+      if(rec&&Array.isArray(rec.jaren)&&rec.jaren.length){
+        d.edgarJaren=rec.jaren;
+        var bm=beneishMScore(d);
+        if(bm!=null)d.beneishM=bm;
+        var mc=montierCScore(d);
+        if(mc!=null)d.montierC=mc;
+      }
+      // Stooq-koersbars (VS): dezelfde signaalfuncties als bij de Eulerpool-reeks,
+      // dus patroon/Bollinger/momentum uit \u00e9\u00e9n implementatie. Alleen vullen wat de
+      // reguliere bron niet al leverde - de archiefversie is per nacht vers.
+      var ps=(a.prijssignalen||{})[String(d.symbol).toUpperCase()]||null;
+      if(ps){
+        if(d.mom121==null&&ps.mom121!=null)d.mom121=ps.mom121;
+        if(ps.bars&&ps.bars.length){
+          var reeks=ps.bars.map(function(b){return {t:b[0],o:b[1],h:b[2],l:b[3],c:b[4],v:b[5]};})
+            .filter(function(b){return b.c!=null&&!isNaN(b.c);});
+          var sig=reeksSignalen(reeks);
+          Object.keys(sig).forEach(function(sv){ if(d[sv]==null)d[sv]=sig[sv]; });
+        }
+      }
+      var info=(a.equities||{})[String(d.symbol).toUpperCase()]||null;
+      if(!info){
+        var code=d.isin||((typeof isinOf==="function")?isinOf(d):null);
+        if(code)info=(a.equities||{})[String(code).toUpperCase()]||null;
+      }
+      if(info){
+        if(!d.name&&info.naam)d.name=info.naam;
+        if((!d.sector||d.sector==="Overig")&&info.sector){
+          // FinanceDatabase-sectornamen zijn Engels; de eigen taxonomie is Nederlands
+          d.sector=normaliseerSector(info.sector)||info.sector;
+        }
+        if(!d.isin&&info.isin)d.isin=info.isin;
+      }
+    });
+    return rijen;
+  });
+}
+
 // ---- Eulerpool ETF-profiel: dekt Europese UCITS-fondsen (die SecuritiesDB niet kent) ----
 // ticker -> ISIN. Vooraf gevuld met de grote UCITS-fondsen (uit Eulerpool-profielen),
 // zodat dubbele noteringen meteen herkend worden - ook vóór je een ETF hebt opgehaald.
@@ -5550,6 +6596,81 @@ function enrichEulerMetrics(isin,token){
 // ---- Eulerpool charting: dagelijkse koersen, waarmee momentum echt berekend wordt ----
 // Eén call geeft een reeks slotkoersen; daaruit halen we de huidige koers, de dagverandering,
 // het momentum over ~1 maand en de daling vanaf de top van de afgelopen 52 weken.
+// ---- Kortetermijn-signalen uit de eigen koersreeks: 12-1 momentum, patronen, Bollinger ----
+// Alle drie berekend uit de OHLCV-reeks die toch al opgehaald wordt (Eulerpool charting voor
+// EU, de koersbars uit het sleutelloze archief voor VS) - nul extra API-calls. Kandidaat-
+// factoren buiten de weging (AGENTS.md regel 6): opgehaald, getoond, bewaard in de kerndata
+// en getoetst door de accuratessemeting voordat ze ooit kunnen meewegen.
+
+// 12-1 momentum (Jegadeesh & Titman 1993): rendement over ~12 maanden met de laatste ~30
+// dagen overgeslagen, zodat de 1-maandsomkering de momentummeting niet vervuilt. De basis is
+// de laatste slotkoers op of vóór (laatste datum - 335 dagen); reikt de historie niet ver
+// genoeg terug: null, nooit extrapoleren (crible's momentum.py hanteert exact deze regel).
+function mom121Score(reeks){
+  if(!reeks||reeks.length<40)return null;
+  var laatste=reeks[reeks.length-1];
+  if(!laatste||!laatste.t||laatste.c==null)return null;
+  var basisDatum=new Date(laatste.t).getTime()-335*86400000;
+  var basis=null;
+  for(var i=reeks.length-1;i>=0;i--){
+    if(!reeks[i].t)continue;
+    if(new Date(reeks[i].t).getTime()<=basisDatum){basis=reeks[i].c;break;}
+  }
+  if(basis==null||!(basis>0))return null;
+  return +(((laatste.c-basis)/basis)*100).toFixed(1);
+}
+
+// Candlestick-patronen op de laatste bars, geport van technicalindicators (MIT):
+// bullish/bearish engulfing (2 bars) en een hammer-variant (kleine body bovenin de candle met
+// een lange onderste schaduw na een daling). Onderzoek naar patronen is gemengd - vandaar
+// kandidaat-factoren met score 50 neutraal, +/-25 per patroon, en de patroonnaam erbij
+// zodat de meting per patroon te herleiden is. Ontbrekende OHLC in een bar: null.
+function patroonScore(reeks){
+  var n=reeks?reeks.length:0;
+  if(n<2)return null;
+  var b0=reeks[n-1],b1=reeks[n-2];
+  if([b0,b1].some(function(b){return !b||b.o==null||b.h==null||b.l==null||b.c==null;}))return null;
+  var body=function(b){return Math.abs(b.c-b.o);};
+  var bereik=function(b){return b.h-b.l;};
+  var namen=[],score=50;
+  if(b1.c<b1.o&&b0.c>b0.o&&b0.c>b1.o&&b0.o<b1.c){score+=25;namen.push("bullish engulfing");}
+  if(b1.c>b1.o&&b0.c<b0.o&&b0.c<b1.o&&b0.o>b1.c){score-=25;namen.push("bearish engulfing");}
+  if(b1.c<b1.o&&b0.c<b0.o&&bereik(b0)>0&&body(b0)<=bereik(b0)*0.35&&(Math.min(b0.o,b0.c)-b0.l)>=bereik(b0)*0.5){score+=25;namen.push("hammer");}
+  return {score:clampScore(score),naam:namen.length?namen.join(" + "):null};
+}
+
+// Bollinger-positie: z-score van de slotkoers t.o.v. het 20-daagse gemiddelde, in eenheden
+// van 2x de standaarddeviatie. z > 1 = boven de bovenband (overrekocht), z < -1 = onder de
+// onderband (oververkocht) - zelfde omkeerhypothese als RSI, maar volledig uit eigen koersen.
+function bollZ(reeks){
+  var n=reeks?reeks.length:0;
+  if(n<20)return null;
+  var venster=[];
+  for(var i=n-20;i<n;i++){
+    var c=reeks[i]&&reeks[i].c;
+    if(c==null||isNaN(c))return null;
+    venster.push(c);
+  }
+  var gem=venster.reduce(function(s,v){return s+v;},0)/20;
+  var variantie=venster.reduce(function(s,v){return s+(v-gem)*(v-gem);},0)/20;
+  var sd=Math.sqrt(variantie);
+  if(!(sd>0))return null;
+  return +(((venster[19]-gem)/(2*sd)).toFixed(2));
+}
+
+// signalen uit een reeks in \u00e9\u00e9n keer: teruggekeerd object wordt veld voor veld op de rij gezet
+function reeksSignalen(reeks){
+  var uit={};
+  if(!reeks||!reeks.length)return uit;
+  var m=mom121Score(reeks);
+  if(m!=null)uit.mom121=m;
+  var p=patroonScore(reeks);
+  if(p){uit.patroon=p.score;if(p.naam)uit.patroonNaam=p.naam;}
+  var z=bollZ(reeks);
+  if(z!=null)uit.bollZ=z;
+  return uit;
+}
+
 function fetchOhlcvEuler(isin,token,dagen){
   dagen=dagen||400;
   var tot=new Date();
@@ -5564,6 +6685,10 @@ function fetchOhlcvEuler(isin,token,dagen){
       var reeks=rijen.map(function(r){
         return {
           t: r.date||r.time||r.t||r.timestamp||null,
+          o: (r.open!=null?+r.open:(r.o!=null?+r.o:null)),
+          h: (r.high!=null?+r.high:(r.h!=null?+r.h:null)),
+          l: (r.low!=null?+r.low:(r.l!=null?+r.l:null)),
+          v: (r.volume!=null?+r.volume:(r.v!=null?+r.v:null)),
           c: (r.close!=null?+r.close:(r.c!=null?+r.c:null))
         };
       }).filter(function(r){return r.c!=null&&!isNaN(r.c);});
@@ -5611,7 +6736,8 @@ function fetchOhlcvEuler(isin,token,dagen){
 
       return {price:+laatste.toFixed(2), chg:chg, mom1m:mom1m, dd:dd,
               vol:vol, maxTerugval:maxTerugval,
-              punten:reeks.length, hoogste:+top.toFixed(2)};
+              punten:reeks.length, hoogste:+top.toFixed(2),
+              sig:reeksSignalen(reeks)};
     }).catch(function(){return null;});
 }
 
@@ -5686,6 +6812,9 @@ function enrichEulerpool(symbol,token){
     if(d && d.isin && EULER_CHARTING){
       return fetchOhlcvEuler(d.isin,token).then(function(k){
         if(k){ d.price=k.price; d.chg=k.chg; d.mom1m=k.mom1m; d.dd=k.dd;
+               if(k.vol!=null)d.vol=k.vol;
+               if(k.maxTerugval!=null)d.maxTerugval=k.maxTerugval;
+               if(k.sig){Object.keys(k.sig).forEach(function(sv){d[sv]=k.sig[sv];});}
                d.priceDerived=false; d._momSource="koershistorie ("+k.punten+" dagen)"; }
         return d;
       }).catch(function(){return d;});
@@ -5899,6 +7028,7 @@ function runEtf(){
   });
 }
 $('etfRun').onclick=runEtf;
+if($('etfSnapshot'))$('etfSnapshot').onclick=etfSnapshotNemen;
 if($('etfCategory'))$('etfCategory').onchange=function(){
   var custom=this.value==="custom";
   var f=$('etfTickers');
@@ -5911,7 +7041,6 @@ if($('etfCategory'))$('etfCategory').onchange=function(){
       : n+" fondsen geselecteerd \u2014 klik 'Vergelijk ETF's' om op te halen.",(isEU&&!MULTI_KEYS.eulerpool));
   }
 };
-if($('etfDemo'))$('etfDemo').onclick=function(){ETF_CURRENT=ETF_DEMO;renderEtf();};
 if($('etfBroker'))$('etfBroker').onchange=function(){
   renderEtf();
   var f=this.value;
@@ -5994,9 +7123,9 @@ function pfHernoem(id,naam){
   renderPfKiezer();
 }
 var LS_PORTFOLIO_TS=0;
-function savePortfoliosLocal(){
+function savePortfoliosLocal(bewaarTs){
   pfSync();
-  LS_PORTFOLIO_TS=Date.now();
+  LS_PORTFOLIO_TS=(bewaarTs!=null?bewaarTs:Date.now());
   lsSafe('portfolios',{actief:ACTIEVE_PF,lijsten:PORTFOLIOS,ts:LS_PORTFOLIO_TS});
 }
 function savePortfoliosCloud(){
@@ -6005,10 +7134,13 @@ function savePortfoliosCloud(){
   // portefeuilles terugkomen) wordt meteen vervangen door de nieuwe structuur in \u00e9\u00e9n set.
   // Vroeger waren dit twee losse schrijfacties met een gat ertussen waarin de database
   // leeg was \u2014 viel de tweede actie weg, dan waren de portefeuilles definitief verdwenen.
-  return cloudSchrijf({
-    portfolios:firebase.firestore.FieldValue.delete(),
-    portfoliosJson:{actief:ACTIEVE_PF,lijsten:PORTFOLIOS,bijgewerkt:LS_PORTFOLIO_TS}
-  },'portefeuilles');
+  return cloudSchrijf((function(){
+    var lading={portfoliosJson:{actief:ACTIEVE_PF,lijsten:PORTFOLIOS,bijgewerkt:LS_PORTFOLIO_TS}};
+    if(typeof firebase!=="undefined"&&firebase.firestore&&firebase.firestore.FieldValue){
+      lading.portfolios=firebase.firestore.FieldValue.delete();
+    }
+    return lading;
+  })(),'portefeuilles');
 }
 function loadPortfoliosLocal(){
   return LS.get('portfolios').then(function(r){
@@ -7403,7 +8535,6 @@ function renderPortfolioTabel(lijst){
       price:p._fresh.price, _pos:p
     });
   });
-  buildPeers(data);
 
   var pijl=function(k){
     if(!PF_TABEL_SORT||PF_TABEL_SORT.k!==k)return "";
@@ -7434,6 +8565,11 @@ function renderPortfolioTabel(lijst){
     if(f.isEtf){
       sc=f.score; m=v=g=q=null;
     }else if(heeftRuw){
+      // zelfde absolute basis als de kaartweergave (peers van alleen dit aandeel):
+      // eerder bouwde de tabel peers over de hele portefeuille, waardoor dezelfde
+      // positie er ander cijfer kreeg dan op de kaart en meebewoog met wat je toevallig
+      // nog meer vasthoudt
+      buildPeers([d]);
       sc=totalScore(d); m=momentumScore(d); v=valuationScore(d); g=growthScore(d); q=qualityScore(d);
     }else{
       sc=f.score; m=f.m; v=f.v; g=f.g; q=f.q;
@@ -7491,7 +8627,7 @@ function renderPortfolioTabel(lijst){
   return '<div class="scrollhint">\u2194 veeg horizontaal voor alle kolommen</div>'+
     (storingen.length?'<div style="font-size:11px;color:var(--accent);margin:6px 0">'+
       storingen.length+' positie(s) zonder meting'+(rijen.length?' \u2014 onderaan de tabel':'')+'.</div>':'')+
-    '<div class="panel-card"><table><thead>'+kop+'</thead><tbody>'+body+storingHtml+'</tbody></table></div>'+
+    '<div class="panel-card tabel-scroll"><table><thead>'+kop+'</thead><tbody>'+body+storingHtml+'</tbody></table></div>'+
     '<div style="font-size:11px;color:var(--muted);margin-top:6px">'+
     'De vier factorscores volgen de weegregelaars van het Screener-tabblad; pas die daar aan om de totaalscore te herwegen.</div>';
 }
@@ -7525,8 +8661,18 @@ function renderSpreiding(){
       '<span>'+lbl+'</span><span class="muted-tekst">'+detail+'</span></div>'+
       '<div class="bar" style="margin-top:2px"><i style="width:'+sc+'%"></i></div></div>';
   };
-  var sectorLijst=Object.keys(a.perSector).sort(function(x,y){return a.perSector[y]-a.perSector[x];})
-    .slice(0,6).map(function(s){return s+" "+(a.perSector[s]*100).toFixed(0)+"%";}).join(" \u00b7 ");
+  var sectorLijst=Object.keys(a.perSector).sort(function(x,y){return a.perSector[y]-a.perSector[x];});
+  var topSec=sectorLijst.slice(0,6);
+  var restPct=sectorLijst.slice(6).reduce(function(t,k){return t+a.perSector[k];},0);
+  var donutItems=topSec.map(function(k){return {label:k,pct:a.perSector[k]*100};});
+  if(restPct>0)donutItems.push({label:"overige sectoren",pct:restPct*100});
+  var donut=grafiekDonut(donutItems);
+  var legenda=donutItems.map(function(it,i){
+    return '<div style="display:flex;align-items:center;gap:6px;font-size:11.5px">'+
+      '<span style="width:9px;height:9px;border-radius:2px;background:'+GRAFIEK_KLEUREN[i%GRAFIEK_KLEUREN.length]+';flex:none"></span>'+
+      '<span style="flex:1">'+String(it.label).replace(/</g,"&lt;")+'</span>'+
+      '<span class="muted-tekst">'+it.pct.toFixed(0)+'%</span></div>';
+  }).join("");
 
   el.innerHTML='<div class="snap" style="border-left:3px solid '+kleur+'">'+
     '<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">'+
@@ -7536,7 +8682,7 @@ function renderSpreiding(){
     balk("Over posities",a.scorePos,a.effPos.toFixed(1)+" effectief van "+a.aantal)+
     balk("Over sectoren",a.scoreSec,a.effSec.toFixed(1)+" effectief")+
     balk("Over landen",a.scoreLand,a.effLand.toFixed(1)+" effectief")+
-    '<div style="font-size:11.5px;color:var(--muted);margin-top:8px">'+sectorLijst+'</div>'+
+    (donut?'<div style="display:flex;gap:16px;align-items:center;margin:8px 0">'+donut+'<div style="flex:1">'+legenda+'</div></div>':'')+
     (a.punten.length?'<ul style="margin:8px 0 0 16px;padding:0;font-size:12px">'+
       a.punten.map(function(p){return '<li style="margin:3px 0;color:'+(p.ernst==="hoog"?"var(--red)":"var(--accent)")+'">'+p.tekst+'</li>';}).join("")+
       '</ul>':'<div style="font-size:12px;color:var(--green);margin-top:8px">Geen concentratierisico\'s gevonden.</div>')+
@@ -7794,7 +8940,7 @@ function takeSnapshot(){
     if(u!=null)kern.uitgifte=u;
     return kern;
   });
-  HISTORY.push({date:new Date().toISOString().slice(0,10),ts:Date.now(),demo:DEMO_ACTIVE,
+  HISTORY.push({date:new Date().toISOString().slice(0,10),ts:Date.now(),demo:false,
     universum:($('exchange')&&$('exchange').options[$('exchange').selectedIndex])?$('exchange').options[$('exchange').selectedIndex].text:null,
     getoond:CURRENT.length,items:items});
   if(HISTORY.length>200)HISTORY=HISTORY.slice(-200);
@@ -7803,7 +8949,7 @@ function takeSnapshot(){
     ? " \u26a0\ufe0f "+zonderKoers+" van "+items.length+" zonder koers \u2014 die zijn later niet op rendement te toetsen."
     : "";
   tStat("Vastgelegd: "+items.length+" waarden (alleen kerndata) op "+
-    new Date().toLocaleDateString('nl-NL')+(DEMO_ACTIVE?" (let op: demodata)":"")+
+    new Date().toLocaleDateString('nl-NL')+
     (bron.length>CURRENT.length?" \u2014 inclusief "+(bron.length-CURRENT.length)+" die je filter uitviel":"")+waarschuwing, zonderKoers>0);
   historyBewaren();
   renderSnapList();
@@ -7848,15 +8994,217 @@ function importHistory(file){
   reader.readAsText(file);
 }
 function wisGeschiedenis(){
-  if(!HISTORY.length)return;
-  if(!confirm("Alle "+HISTORY.length+" momentopnamen wissen?"))return;
+  if(!HISTORY.length&&!ETF_HISTORY.length)return;
+  if(!confirm("Alle "+HISTORY.length+" aandeel- en "+ETF_HISTORY.length+" ETF-momentopnamen wissen?"))return;
   HISTORY=[];
+  ETF_HISTORY=[];
   renderSnapList();
+  renderEtfSnapList();
   $('kpiWrap').innerHTML=''; $('factorWrap').innerHTML=''; $('scatterWrap').innerHTML='';
   tStat("Geschiedenis gewist.");
   historyBewaren();
+  etfHistoryBewaren();
 }
 
+// ---- ETF-momentopnamen: kerndata van fondsen bijhouden en op rendement toetsen ----
+// Zelfde filosofie als de aandelen-momentopnamen: uitsluitend de opgehaalde kerndata
+// bewaren (geen scores, geen wegingen), lokaal én in Firestore. Zo blijft de
+// ETF-scoremethodiek (etfTotalScore, etfCompounderScore) achteraf op werkelijk rendement
+// te herrekenen en bij te sturen - de meting is leidend, niet de formule.
+var ETF_HISTORY=[];
+var ETF_HISTORY_KEY='etfHistory';
+var ETF_HISTORY_MAX=200;
+// De velden die de ETF-scorelogica daadwerkelijk uitleest (etfCostScore,
+// etfDiversityScore, etfLiquidityScore, etfTrackScore, etfVolatilityScore,
+// etfSharpeScore, etfCompounderScore, uitkeringsvorm, etfCloseRisk). Voeg je een veld
+// toe aan de scorelogica, zet het dan ook hier - anders is die factor achteraf niet
+// meer te herrekenen.
+var ETF_KERNVELDEN=[
+  'symbol','queriedAs','isin','name','longName','tickers',
+  'aum','ter','holdings','top10','yield','dividendYield','weightedPe',
+  'sharpe','maxDd','vol','hhi','nav','price','chg',
+  'trackingIndex','domicile','assetClass','etfCompany',
+  'isLeveraged','isInverse','return5Y','return3Y','inceptionDate',
+  'altTickers','_src'
+];
+// afgeleiden van de scoremethodiek mogen nooit in de opslag terechtkomen
+var ETF_KERNVELDEN_STRIP=['_s','_c','_gc','_dek','_opgehaald'];
+function etfKerngegevens(d){
+  var o={};
+  ETF_KERNVELDEN.forEach(function(k){
+    var v=d[k];
+    if(v!==undefined&&v!==null&&!(typeof v==="number"&&isNaN(v)))o[k]=v;
+  });
+  return o;
+}
+function etfHeeftKern(it){
+  return ETF_KERNVELDEN.some(function(k){
+    return k!=='symbol'&&k!=='name'&&k!=='queriedAs'&&k!=='isin'&&k!=='_src'&&it[k]!=null;
+  });
+}
+function etfSnapshotSaniteren(s){
+  if(!s||typeof s!=="object"||!Array.isArray(s.items))return null;
+  var schoon=s.items.map(function(it){
+    if(!it||typeof it!=="object")return null;
+    ETF_KERNVELDEN_STRIP.forEach(function(k){ delete it[k]; });
+    return etfHeeftKern(it)?it:null;
+  }).filter(Boolean);
+  if(!schoon.length)return null;
+  s.items=schoon;
+  return s;
+}
+function etfHistorySaniteren(lijst){
+  if(!Array.isArray(lijst))return [];
+  return lijst.map(etfSnapshotSaniteren).filter(Boolean);
+}
+function etfHistoryBewaren(){
+  try{ lsSafe(ETF_HISTORY_KEY,ETF_HISTORY); }catch(e){}
+  if(typeof cloudSchrijf==="function")cloudSchrijf((function(){ var upd={}; upd[ETF_HISTORY_KEY]=ETF_HISTORY; return upd; })(),'etf-momentopnamen');
+}
+function etfHistoryLaden(){
+  return LS.get(ETF_HISTORY_KEY).then(function(r){
+    if(r&&r.value){
+      try{
+        var d=JSON.parse(r.value);
+        if(Array.isArray(d)){
+          ETF_HISTORY=etfHistorySaniteren(d);
+          if(JSON.stringify(ETF_HISTORY)!==JSON.stringify(d))etfHistoryBewaren();
+        }
+      }catch(e){}
+    }
+  }).catch(function(){});
+}
+function etfHistoryCloudMergen(){
+  if(typeof FB==="undefined"||!FB.user||!FB.ready)return Promise.resolve(0);
+  return FB.db.collection("users").doc(FB.user.uid).get().then(function(doc){
+    var cloud=etfHistorySaniteren((doc.exists&&doc.data()[ETF_HISTORY_KEY])||[]);
+    if(!cloud.length)return 0;
+    var seen={}; ETF_HISTORY.forEach(function(s){ if(s.ts)seen[s.ts]=1; });
+    var voor=ETF_HISTORY.length;
+    cloud.forEach(function(s){ if(s.ts&&!seen[s.ts]){ ETF_HISTORY.push(s); seen[s.ts]=1; } });
+    ETF_HISTORY.sort(function(a,b){ return (a.ts||0)-(b.ts||0); });
+    if(ETF_HISTORY.length>voor){ etfHistoryBewaren(); renderEtfSnapList(); return ETF_HISTORY.length-voor; }
+    return 0;
+  }).catch(function(){ return 0; });
+}
+function etfSnapshotNemen(){
+  var st=$('etfStatus'); if(!st)return;
+  if(!ETF_CURRENT.length){ setStatus(st,"Nog niets om vast te leggen \u2014 vergelijk eerst ETF's.",true); return; }
+  var items=ETF_CURRENT.map(etfKerngegevens).filter(etfHeeftKern);
+  if(!items.length){ setStatus(st,"Geen kerndata om vast te leggen.",true); return; }
+  // Koers erbij halen waar de bron die niet gaf (SecuritiesDB en Finnhub leveren geen
+  // koers): zonder koers is een opname later niet op rendement te toetsen.
+  var zonderKoers=items.filter(function(it){ return it.price==null; });
+  var klaar=function(){
+    var nogZonder=items.filter(function(it){ return it.price==null; }).length;
+    ETF_HISTORY.push({date:new Date().toISOString().slice(0,10),ts:Date.now(),n:items.length,items:items});
+    if(ETF_HISTORY.length>ETF_HISTORY_MAX)ETF_HISTORY=ETF_HISTORY.slice(-ETF_HISTORY_MAX);
+    etfHistoryBewaren();
+    renderEtfSnapList();
+    setStatus(st,"\ud83d\udcbe Vastgelegd: <b>"+items.length+"</b> fondsen (alleen kerndata) op "+
+      new Date().toLocaleDateString('nl-NL')+
+      (nogZonder
+        ? " \u26a0\ufe0f "+nogZonder+" zonder koers \u2014 die zijn later niet op rendement te toetsen."
+        : " \u2014 te toetsen via Tracking \u2192 Meet ETF's."),nogZonder>0);
+  };
+  if(zonderKoers.length&&MULTI_KEYS.finnhub){
+    setStatus(st,null,false);
+    st.textContent="Koersen ophalen voor "+zonderKoers.length+" fondsen\u2026";
+    var i=0;
+    Promise.all(zonderKoers.map(function(it){
+      return koersNu(it.symbol).then(function(nu){ if(nu!=null&&nu>0)it.price=+nu.toFixed(4); })
+        .catch(function(){})
+        .then(function(){ i++; st.textContent="Koersen ophalen\u2026 "+i+"/"+zonderKoers.length; });
+    })).then(klaar);
+  } else klaar();
+}
+function renderEtfSnapList(){
+  var el=$('etfSnapList'); if(!el)return;
+  if(!ETF_HISTORY.length){ el.innerHTML=''; return; }
+  el.innerHTML='<div class="snap" style="margin-top:14px"><details open><summary class="sub-kop">ETF-momentopnamen ('+ETF_HISTORY.length+')</summary>'+
+    '<div style="font-size:12px;color:var(--muted);margin-top:6px">Kerndata van je fondsvergelijkingen, lokaal en in je account. Zonder koers bij de opname is een fonds later niet op rendement te toetsen \u2014 leg dus vast met een Finnhub-sleutel aanwezig (die vult de koers in).</div>'+
+    ETF_HISTORY.slice().reverse().map(function(s){
+      var d=new Date(s.ts||s.date);
+      var zonderKoers=(s.items||[]).filter(function(it){ return it.price==null; }).length;
+      return '<div class="snap"><h4>'+d.toLocaleDateString('nl-NL')+'</h4>'+
+        '<div class="meta">'+(s.items||[]).length+' fondsen \u00b7 kerndata'+
+        (zonderKoers?' \u00b7 <span style="color:var(--red)">'+zonderKoers+' zonder koers</span>':'')+'</div></div>';
+    }).join("")+
+    '</details></div>';
+}
+// ETF-scores herrekenen uit de bewaarde kerndata en zetten tegen het rendement sinds
+// de opname. Zelfde rapportvorm en opslag als de aandelenmeting, met de ETF-deelscores
+// als factoren, zodat de weging van elke factor op langere termijn toetsbaar is.
+var ETF_FACTOR_NAMEN={
+  etfTotaal:'ETF-totaalscore', etfCompounder:'ETF-compounder', etfKosten:'Kosten (TER)',
+  etfSpreiding:'Spreiding', etfLiquiditeit:'Liquiditeit (AUM)', etfTrack:'Track record',
+  etfVolatiliteit:'Volatiliteit', etfSharpe:'Sharpe'
+};
+function meetEtfAccuratesse(){
+  if(!MULTI_KEYS.finnhub){ tStat("Voor de ETF-meting zijn actuele koersen nodig \u2014 vul een Finnhub-sleutel in bij Instellingen.",true); return; }
+  if(!ETF_HISTORY.length){ tStat("Nog geen ETF-momentopnamen. Vergelijk ETF's en leg die vast (knop 'Vastleggen' in het ETF-tabblad).",true); return; }
+  var syms={}, zonderKoers=0;
+  ETF_HISTORY.forEach(function(s){ (s.items||[]).forEach(function(it){
+    if(it.price!=null&&it.price>0)syms[it.symbol]=1; else zonderKoers++;
+  });});
+  var symList=Object.keys(syms);
+  if(!symList.length){
+    tStat("Geen van je "+ETF_HISTORY.length+" ETF-momentopnamen bevat een koers ("+zonderKoers+" fondsen zonder). "+
+      "SecuritiesDB geeft geen koers; leg vast met een Finnhub-sleutel aanwezig, of vergelijk Europese fondsen via Eulerpool (die leveren w\u00e9l een koers).",true);
+    return;
+  }
+  tStat("Actuele koersen ophalen voor "+symList.length+" fondsen\u2026");
+  var prijzen={},mislukt=0,tot=symList.length;
+  Promise.all(symList.map(function(sym,i){
+    return koersNu(sym).then(function(nu){ if(nu!=null&&nu>0)prijzen[sym]=nu; else mislukt++; })
+      .catch(function(){ mislukt++; })
+      .then(function(){ if(i%4===0||i===tot-1)tStat("Koersen ophalen\u2026 "+(i+1)+"/"+tot); });
+  })).then(function(){
+    if(!Object.keys(prijzen).length){ tStat("Geen actuele koersen ontvangen ("+mislukt+" mislukt). Europese fondsen noteert Finnhub niet op ISIN; die vallen buiten deze meting.",true); return; }
+    var rijen=[];
+    ETF_HISTORY.forEach(function(s){
+      (s.items||[]).forEach(function(it){
+        if(it.price==null||it.price<=0||prijzen[it.symbol]==null)return;
+        var leeftijdDagen=(Date.now()-(s.ts||0))/86400000;
+        if(leeftijdDagen<2)return;
+        var koersRendement=((prijzen[it.symbol]-it.price)/it.price)*100;
+        var dy=it.yield!=null?it.yield:it.dividendYield;
+        var dividendDeel=(dy!=null&&dy>0&&dy<25)?dy*(leeftijdDagen/365):0;
+        var rend=koersRendement+dividendDeel;
+        var datum=new Date(s.ts||0).toISOString().slice(0,10);
+        var push=function(factor,score){ if(score!=null)rijen.push({sym:it.symbol,factor:factor,score:score,rend:rend,datum:datum}); };
+        push('etfTotaal',etfTotalScore(it));
+        push('etfCompounder',etfCompounderScore(it));
+        if(it.ter!=null)push('etfKosten',etfCostScore(it));
+        if(it.holdings!=null||it.top10!=null)push('etfSpreiding',etfDiversityScore(it));
+        if(it.aum!=null)push('etfLiquiditeit',etfLiquidityScore(it));
+        if(it.return5Y!=null||it.return3Y!=null||it.inceptionDate)push('etfTrack',etfTrackScore(it));
+        if(it.vol!=null)push('etfVolatiliteit',etfVolatilityScore(it));
+        if(it.sharpe!=null)push('etfSharpe',etfSharpeScore(it));
+      });
+    });
+    if(!rijen.length){ tStat("Meting gaf geen waarnemingen: momentopnamen moeten minstens twee dagen oud zijn en een koers bevatten.",true); return; }
+    var rap=accuratesseRapportMaken(rijen);
+    if(rap)accuratesseRapportOpslaan(rap);
+    tStat("ETF-meting klaar \u2014 "+rijen.length+" factor-waarnemingen over "+Object.keys(prijzen).length+" fondsen.");
+    var el=$('etfSnapList');
+    if(el&&rap)el.innerHTML+=renderEtfMeting(rap);
+  });
+}
+function renderEtfMeting(rap){
+  if(!rap)return '';
+  var d=new Date(rap.ts);
+  var uit='<div class="snap" style="margin-top:10px"><h4>ETF-meting '+d.toLocaleDateString('nl-NL')+'</h4>'+
+    '<div class="meta">'+rap.n+' waarnemingen \u00b7 correlatie factor-score met rendement sinds de opname</div>'+
+    '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px">';
+  Object.keys(rap.perFactor||{}).forEach(function(f){
+    var p=rap.perFactor[f];
+    var corr=p.corr==null?'\u2014':((p.corr>0?'+':'')+p.corr.toFixed(2));
+    var kleur=p.corr==null?'var(--muted)':(p.corr>0.2?'#1a7f37':(p.corr<-0.2?'#c0392b':'var(--muted)'));
+    uit+='<span>'+(ETF_FACTOR_NAMEN[f]||f)+': <b style="color:'+kleur+'">'+corr+'</b> <span class="muted-tekst">(n='+p.n+')</span></span>';
+  });
+  return uit+'</div></div>';
+}
 function cloudDiagnose(){
   var uit=$('diagUit'), ta=$('diagJson'); if(!uit)return;
   var regels=[];
@@ -7906,6 +9254,8 @@ historyLaden().then(function(){
   renderSnapList();
   if($('snapshot'))$('snapshot').onclick=takeSnapshot;
   if($('measure'))$('measure').onclick=meetAccuratesse;
+  if($('measureEtf'))$('measureEtf').onclick=meetEtfAccuratesse;
+  etfHistoryLaden().then(function(){ return etfHistoryCloudMergen(); }).then(function(){ renderEtfSnapList(); });
   if($('export'))$('export').onclick=exportHistory;
   if($('importBtn'))$('importBtn').onclick=function(){ $('importFile').click(); };
   if($('importFile'))$('importFile').onchange=function(e){ if(e.target.files[0])importHistory(e.target.files[0]); };
@@ -8054,8 +9404,9 @@ function berekenEnToonAccuratesse(snaps,prices){
       PEERS=herrekenPeers[s.ts]||null; SECTOR_PEERS=herrekenSectorPeers[s.ts]||null;
       var sc=totalScore(it),sm=momentumScore(it),sv=valuationScore(it),
           sg=growthScore(it),sq=qualityScore(it);
+      var cComp=(typeof compounderScore==="function")?compounderScore(it):null;
       SCORESET=vSet; PEERS=vPeers; SECTOR_PEERS=vSec;
-      pairs.push({score:sc,m:sm,v:sv,g:sg,q:(sq!=null?sq:50),ret:ret,
+      pairs.push({score:sc,m:sm,v:sv,g:sg,q:(sq!=null?sq:50),ret:ret,comp:cComp,
         sym:it.symbol,holdD:+leeftijdDagen.toFixed(0),
         herrekend:hr.niveau,snapTs:s.ts,sector:it.sector||null,mcap:it._mcap!=null?it._mcap:null,
         divYield:it.divYield,koersDeel:+koersRendement.toFixed(1),divDeel:+dividendDeel.toFixed(2),divBronMet:divBronMet,
@@ -8064,6 +9415,7 @@ function berekenEnToonAccuratesse(snaps,prices){
         piotroski:it.piotroski,altmanZ:it.altmanZ,
         verrassing:it.verrassing,verrassingConsistentie:it.verrassingConsistentie,
         vol:it.vol,maxTerugval:it.maxTerugval,uitgifte:it.uitgifte,
+        volScore:volScore(it),
         ramingSpreiding:it.ramingSpreiding,bijstelling:it.bijstelling});
     });
   });
@@ -8144,11 +9496,11 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
   r.push("ACCURATESSEMETING KOMPAS \u2014 "+new Date().toLocaleDateString('nl-NL'));
   r.push("");
   var vingerafdrukken={};
-  pairs.forEach(function(p){ vingerafdrukken[p.g+"|"+p.q]=1; });
+  pairs.forEach(function(p){ vingerafdrukken[p.sym]=1; });
   var uniek=Object.keys(vingerafdrukken).length;
   r.push("MEETOPZET");
   r.push("  datapunten: "+pairs.length+" (aandeel-momentopname combinaties)");
-  r.push("  geschat aantal unieke effecten: "+uniek+" \u2014 de rest zijn herhaalde metingen");
+  r.push("  unieke effecten: "+uniek+" \u2014 de rest zijn herhaalde metingen");
   var scoresAlle=pairs.map(function(p){ return p.score; });
   var laagste=Math.min.apply(null,scoresAlle),hoogste=Math.max.apply(null,scoresAlle);
   var telHer={volledig:0,gedeeltelijk:0,geen:0};
@@ -8157,21 +9509,26 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
     telHer.gedeeltelijk+" gedeeltelijk, "+telHer.geen+" niet (oude opnamen zonder ruwe cijfers)");
   r.push("  scorebereik in de meting: "+laagste+" tot "+hoogste+
     (laagste>45?"  (LET OP: vooral hoger scorende posities \u2014 bereikbeperking)":""));
-  r.push("  momentopnamen: "+snaps.length);
+  var snapsGebruikt={};
+  pairs.forEach(function(p){ snapsGebruikt[p.snapTs]=1; });
+  var snapsInMeting=Object.keys(snapsGebruikt).length;
+  r.push("  momentopnamen in de meting: "+snapsInMeting+
+    (snapsInMeting!==snaps.length?" (archief: "+snaps.length+")":""));
   r.push("  meetperiode: "+dagen+" dagen (oudste momentopname)");
   var holds=pairs.map(function(p){ return p.holdD; }).filter(function(h){ return h!=null; }).sort(function(a,b){ return a-b; });
   if(holds.length)r.push("  houdperiode per datapunt: mediaan "+med(holds)+
     " dagen (kortste "+holds[0]+", langste "+holds[holds.length-1]+")");
   var metDiv=pairs.filter(function(p){ return p.divYield!=null&&p.divYield>0; }).length;
-  r.push("  rendement gemeten als TOTAALrendement (koers + dividend)");
   var divFeit=pairs.filter(function(p){ return p.divBronMet==='feitelijke uitkeringen'; }).length;
   var divSchat=pairs.filter(function(p){ return p.divBronMet==='divYield-schatting'; }).length;
   var divNiks=pairs.filter(function(p){ return p.divBronMet==='geen'; }).length;
+  r.push("  rendement: koers + dividend voor zover bekend");
   r.push("  dividend: "+divFeit+" punten met werkelijk uitgekeerde bedragen, "+
     divSchat+" met divYield-schatting, "+divNiks+" zonder dividend (retroactief opgehaald uit de dividendhistorie)");
   r.push("  weging bij meting: momentum "+Math.round(w.wm*100)+
     ", waardering "+Math.round(w.wv*100)+", groei "+Math.round(w.wg*100)+
-    ", kwaliteit "+Math.round(w.wq*100));
+    ", kwaliteit "+Math.round(w.wq*100)+
+    " \u2014 daarna valstrik-korting (10% of 25%) op dat gewogen cijfer");
   r.push("");
   r.push("UITKOMSTEN");
   r.push("  correlatie totaalscore met rendement: "+cTot.toFixed(3)+" (Pearson, n="+pairs.length+")");
@@ -8240,7 +9597,8 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
   r.push("  per factor \u2014 momentum "+(corrOver('m')||0).toFixed(3)+
     ", waardering "+(corrOver('v')||0).toFixed(3)+
     ", groei "+(corrOver('g')||0).toFixed(3)+
-    ", kwaliteit "+(corrOver('q')||0).toFixed(3));
+    ", kwaliteit "+(corrOver('q')||0).toFixed(3)+
+    ", compounder "+((function(){ var v=corrOver('comp'); return v==null?"n.v.t.":v.toFixed(3); })()));
   r.push("");
   var perSnapPairs={};
   pairs.forEach(function(p){ (perSnapPairs[p.snapTs]=perSnapPairs[p.snapTs]||[]).push(p); });
@@ -8295,14 +9653,84 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
     (p.trap===1?"valstrik-niveau 1 (waarschuwing)":
     (p.trap===0?"geen valstrik gemeten":"valstrik onbekend")); },
     "WERKT DE VALSTRIK-DETECTIE?");
+  // ---- Kandidaat-factoren: opgehaald en bewaard, maar nog niet in totalScore ----
+  // AGENTS.md regel 6: toets nieuwe factoren eerst via de accuratesse-meting. Deze
+  // factoren worden al betaald (1-2 extra calls per aandeel) en in de kerndata bewaard,
+  // maar kwamen nergens in het rapport terug - daarmee kon de toets nooit sluiten.
+  // Gecorrleerd tegen overrendement (niet ruw rendement), Pearson en Spearman naast
+  // elkaar: rangcorrelatie is robuuster bij de scheve verdelingen die deze factoren hebben.
+  function kandidaatRegel(naam,veld){
+    var pts=pairs.filter(function(p){ return p[veld]!=null&&!isNaN(p[veld]); });
+    if(!pts.length)return null;
+    var mx=pts.reduce(function(s,p){ return s+p[veld]; },0)/pts.length;
+    var my=pts.reduce(function(s,p){ return s+p.over; },0)/pts.length;
+    var num=0,dx=0,dy=0;
+    pts.forEach(function(p){ var a=p[veld]-mx,b=p.over-my; num+=a*b; dx+=a*a; dy+=b*b; });
+    var pear=(dx&&dy)?num/Math.sqrt(dx*dy):null;
+    var sr=rangCorr(function(p){ return p[veld]; });
+    var tv=tWaarde(pear,pts.length);
+    return "  "+(naam+"                    ").slice(0,22)+"n="+pts.length+
+      "  Pearson "+(pear==null?"n.v.t.":(pear>0?"+":"")+pear.toFixed(3))+
+      "  Spearman "+(sr==null?"n.v.t.":(sr>0?"+":"")+sr.toFixed(3))+
+      "  t="+(tv==null?"n.v.t.":tv.toFixed(2));
+  }
+  var kandidaten=[
+    ["winstverrassing","verrassing"],["verr.-consistentie","verrassingConsistentie"],
+    ["ramingsbijstelling","bijstelling"],["raming-spreiding","ramingSpreiding"],
+    ["aandelenuitgifte","uitgifte"],["volatiliteit","vol"],["volatiliteit-score","volScore"],["max. terugval","maxTerugval"],
+    ["compounder-profiel","comp"],["Beneish M-score","beneishM"],["Montier C-score","montierC"],
+    ["12-1 momentum","mom121"],["patroon-score","patroon"],["Bollinger z","bollZ"]
+  ];
+  var kandUit=[];
+  kandidaten.forEach(function(k){
+    var regel=kandidaatRegel(k[0],k[1]); if(regel)kandUit.push(regel);
+  });
+  var kandGetoetst=pairs.some(function(p){ return p.verrassing!=null||p.bijstelling!=null||p.uitgifte!=null||p.vol!=null||p.maxTerugval!=null||p.ramingSpreiding!=null; });
+  var kandBeschikbaar=pairs.some(function(p){ return p.comp!=null; });
+  if(kandUit.length){
+    r.push("KANDIDAAT-FACTOREN (opgehaald, bewaard, nog niet in de totaalscore)");
+    r.push("  correlatie met overrendement \u2014 positief en |t|>2: kandidaat voor opname in totalScore; geen verband: laten wegvallen");
+    kandUit.forEach(function(x){ r.push(x); });
+    r.push("");
+  }
+  var metVol=pairs.filter(function(p){ return p.vol!=null&&!isNaN(p.vol); }).sort(function(a,b){ return a.vol-b.vol; });
+  if(metVol.length>=10){
+    var kw=[];
+    for(var qi=0;qi<5;qi++){
+      var bakje=metVol.slice(Math.floor(qi*metVol.length/5),Math.floor((qi+1)*metVol.length/5));
+      if(!bakje.length)continue;
+      kw.push({q:qi+1,van:bakje[0].vol,tot:bakje[bakje.length-1].vol,n:bakje.length,
+        gem:bakje.reduce(function(s,p){ return s+p.over; },0)/bakje.length});
+    }
+    if(kw.length){
+      r.push("VOLATILITEIT IN KWINTIELEN (laagste 20% koersvolatiliteit = Q1)");
+      kw.forEach(function(k){
+        r.push("  Q"+k.q+"  volatiliteit "+k.van.toFixed(1)+"-"+k.tot.toFixed(1)+"%  n="+k.n+
+          "  gem. overrendement "+(k.gem>0?"+":"")+k.gem.toFixed(1)+"pp");
+      });
+      if(kw.length===5){
+        var vq=kw[0].gem-kw[4].gem;
+        r.push(vq>1
+          ?"  laag-vol effect zichtbaar in deze meting: Q1 deed "+vq.toFixed(1)+"pp beter dan Q5"
+          :(vq<-1
+            ?"  in deze meting presteerde hoog-volaat beter: geen laag-vol-premie hier"
+            :"  geen duidelijk laag-vol-effect in deze meting"));
+      }
+      r.push("");
+    }
+  }
   r.push("RUWE DATAPUNTEN");
-  r.push("  sym; score; mom; waard; groei; kwal; rend%; overrend%; dagen; sector; P/E; K/B; PEG; ROE; omzetgr; winstgr; Piotroski; AltmanZ; divYld%; valstrik");
+  r.push("  sym; score; mom; waard; groei; kwal; rend%; overrend%; dagen; sector; P/E; K/B; PEG; ROE; omzetgr; winstgr; Piotroski; AltmanZ; divYld%; valstrik; verrassing; verrConsist; bijst; ramSpreid; uitgifte; vol; maxTerug; comp");
   pairs.slice().sort(function(a,b){ return b.score-a.score; }).forEach(function(p){
     r.push("  "+[p.sym||"?",p.score,p.m,p.v,p.g,p.q,p.ret.toFixed(1),p.over.toFixed(1),
       p.holdD,p.sector||"?",
       p.pe!=null?p.pe:"",p.pb!=null?p.pb:"",p.peg!=null?p.peg:"",p.roe!=null?p.roe:"",
       p.revG!=null?p.revG:"",p.epsG!=null?p.epsG:"",p.piotroski!=null?p.piotroski:"",
-      p.altmanZ!=null?p.altmanZ:"",p.divYield!=null?p.divYield:"",p.trap!=null?p.trap:""].join("; "));
+      p.altmanZ!=null?p.altmanZ:"",p.divYield!=null?p.divYield:"",p.trap!=null?p.trap:"",
+      p.verrassing!=null?p.verrassing:"",p.verrassingConsistentie!=null?p.verrassingConsistentie:"",
+      p.bijstelling!=null?p.bijstelling:"",p.ramingSpreiding!=null?p.ramingSpreiding:"",
+      p.uitgifte!=null?p.uitgifte:"",p.vol!=null?p.vol:"",p.maxTerugval!=null?p.maxTerugval:"",
+      p.comp!=null?p.comp:""].join("; "));
   });
   r.push("");
   r.push("VOORBEHOUD");
@@ -8314,6 +9742,8 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
     " punten kon geen feitelijke dividenduitkering worden opgehaald \u2014 bij die punten valt de meting terug op de destijds bewaarde divYield-schatting of op koersrendement alleen.");
   if(telHer.geen>pairs.length*0.3)bezwaren.push("Van "+telHer.geen+" punten konden de scores niet herrekend worden (oude opnamen zonder kerngegevens).");
   if(laagste>45)bezwaren.push("Scorebereik "+laagste+"-"+hoogste+": nauwelijks lage scores, dus bereikbeperking \u2014 correlatie wordt onderschat.");
+  if(!kandGetoetst)bezwaren.push("Geen kandidaat-factoren in de meting: de bewaarde opnamen bevatten geen winstverrassing, bijstelling, uitgifte, volatiliteit of terugval \u2014 zet de optie 'Winstverrassingen + ramingen' aan bij de volgende screening om ze te laten meewegen.");
+  if(!kandBeschikbaar)bezwaren.push("Geen compounder-profiel in de meting: het compounder-profiel zelf is met deze data niet getoetst.");
   if(uniek<pairs.length*0.5)bezwaren.push("Veel herhaalde metingen van dezelfde effecten ("+uniek+" uniek van "+pairs.length+"): effectieve steekproef is kleiner.");
   var gemRend=pairs.reduce(function(s,p){ return s+p.ret; },0)/pairs.length;
   if(Math.abs(gemRend)>3)bezwaren.push("Gemiddeld rendement "+gemRend.toFixed(1)+
@@ -8590,6 +10020,7 @@ document.querySelectorAll('.tab').forEach(function(t){
     if(pane)pane.classList.add('active');
     if(t.dataset.tab==='nieuws'&&typeof renderNwKiezer==="function")renderNwKiezer();
     if(t.dataset.tab==='tracking'&&typeof renderSnapList==="function")renderSnapList();
+    if(t.dataset.tab==='aanbevelingen'&&typeof renderAanbevelingen==="function")renderAanbevelingen();
   });
 });
 
@@ -8823,6 +10254,7 @@ function loadCloud(){
         }
       });
       if(typeof updateSourceIndicator==="function")updateSourceIndicator();
+      if(typeof loadKeyFor==="function")loadKeyFor($('source').value);
     }
     if(typeof PORTFOLIOS!=="undefined"){
       var cloudPf=data.portfoliosJson||null;
@@ -8831,16 +10263,24 @@ function loadCloud(){
         cloudPf.bijgewerkt=cloudPf.bijgewerkt||0;
       }
       if(cloudPf&&cloudPf.lijsten){
-        var lokaalLeeg=Object.keys(PORTFOLIOS).every(function(k){
-          return !(PORTFOLIOS[k].posities||[]).length;
-        });
+        var telPosities=function(lijsten){
+          var n=0;
+          Object.keys(lijsten||{}).forEach(function(k){ n+=((lijsten[k]&&lijsten[k].posities)||[]).length; });
+          return n;
+        };
+        var lokaalAantal=telPosities(PORTFOLIOS);
+        var cloudAantal=telPosities(cloudPf.lijsten);
+        var lokaalLeeg=lokaalAantal===0;
+        var cloudLeeg=cloudAantal===0;
         var lokaalTs=(typeof LS_PORTFOLIO_TS!=="undefined")?LS_PORTFOLIO_TS:0;
-        if(lokaalLeeg||(cloudPf.bijgewerkt||0)>=lokaalTs){
+        var cloudTs=cloudPf.bijgewerkt||0;
+        var neemCloud=cloudLeeg ? lokaalLeeg : (lokaalLeeg || cloudTs>=lokaalTs);
+        if(neemCloud){
           PORTFOLIOS=cloudPf.lijsten;
           if(!PORTFOLIOS.eigen)PORTFOLIOS.eigen={naam:"Mijn portefeuille",posities:[]};
           ACTIEVE_PF=(cloudPf.actief&&PORTFOLIOS[cloudPf.actief])?cloudPf.actief:"eigen";
-          LS_PORTFOLIO_TS=cloudPf.bijgewerkt||0;
-          if(typeof savePortfoliosLocal==="function")savePortfoliosLocal();
+          PORTFOLIO=PORTFOLIOS[ACTIEVE_PF].posities||[];
+          if(typeof savePortfoliosLocal==="function")savePortfoliosLocal(cloudTs);
           if(typeof renderPfKiezer==="function")renderPfKiezer();
           if(typeof renderPortfolio==="function")renderPortfolio();
         }else if(typeof savePortfoliosCloud==="function"){
@@ -8870,6 +10310,9 @@ function loadCloud(){
       function(){ if(typeof accuratesseRapportenCloudMergen=="function")return accuratesseRapportenCloudMergen(); },
       function(){ if(typeof historyCloudMergen=="function")return historyCloudMergen().then(function(opgehaald){
         if(opgehaald>0)tStat("\u2601\ufe0f "+opgehaald+" momentopname(n) uit je account toegevoegd.");
+      }); },
+      function(){ if(typeof etfHistoryCloudMergen==="function")return etfHistoryCloudMergen().then(function(opgehaald){
+        if(opgehaald>0)tStat("\u2601\ufe0f "+opgehaald+" ETF-momentopname(n) uit je account toegevoegd.");
       }); }
     ].forEach(function(mod){
       try{ var uit=mod(); if(uit&&uit.catch)uit.catch(function(e){ moduleFouten.push(e&&e.message||String(e)); }); }

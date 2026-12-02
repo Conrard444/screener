@@ -21,6 +21,29 @@ if [ -f scripts/check-sections.js ] && command -v node >/dev/null 2>&1; then
   done
 fi
 
+# Gedrags- en logische tests: laden de echte paginacode met stubs en toetsen de
+# ketens die statisch niet te controleren zijn (screening-trechter, cloud-merge van
+# portefeuilles, score-invarianten, archiefopslag, weergave-robuustheid).
+if command -v node >/dev/null 2>&1; then
+  for t in scripts/test-gedrag.js scripts/test-logica.js; do
+    if [ -f "$t" ]; then
+      node "$t" || FAIL=1
+    fi
+  done
+fi
+
+# Zelftest van de offline herrekening (parser, analyse en oordeel op een klein
+# voorbeeld). De tool zelf leest een gekopieerd accuratesserapport.
+if [ -f scripts/acc-replay.js ] && command -v node >/dev/null 2>&1; then
+  node scripts/acc-replay.js --zelftest || FAIL=1
+fi
+
+# Zelftest van het sleutelloze archief-bakscript (EDGAR-extractie op fixtures):
+# draait mee zodat de nightly action niet met stille parser-drift kan publiceren.
+if [ -f scripts/maal-archief.js ] && command -v node >/dev/null 2>&1; then
+  node scripts/maal-archief.js --zelftest || FAIL=1
+fi
+
 if [ $FAIL -eq 1 ]; then
   echo ""
   echo "KWALITEITSCONTROLE MISLUKT — Los de fouten op voordat je commit."
