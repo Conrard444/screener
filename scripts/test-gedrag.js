@@ -188,72 +188,117 @@ function main() {
     ];
     ctx.ALLE_ANALYSES = ctx.CURRENT;
 
+    // renderAanbevelingen is asynchroon (wacht op archiefLaden): elke stap wacht op de vorige
+    var aanbevelingStappen = Promise.resolve();
+    function aanbevelingStap(fn) { aanbevelingStappen = aanbevelingStappen.then(fn).catch(function (e) { console.error("FAALT in aanbevelingstap: " + e); }); }
+
     // lege portefeuille: alle kandidaten tonen, geen mix-gewichten
-    ctx.renderAanbevelingen();
-    var lijst = ctx.$("aanbLijstWrap").innerHTML;
-    check("tabel rendert met panel-card", lijst.indexOf("panel-card") > -1, lijst.slice(0, 120));
-    check("alle 8 kandidaten staan in de tabel", (lijst.match(/<tr>/g) || []).length >= 8, "gevonden: " + (lijst.match(/<tr>/g) || []).length);
-    check("mix-paneel toont sectordonut van de top-20", ctx.$("aanbMixWrap").innerHTML.indexOf("Top-20 sectoren") > -1);
-    check("lege portefeuille: geen portefeuille-donut", ctx.$("aanbMixWrap").innerHTML.indexOf("Huidige portefeuille") === -1);
-    check("weging/horizon/modus zijn na afloop hersteld",
-      ctx.$("wm").value === "10" && ctx.$("wv").value === "0" && ctx.$("wg").value === "30" && ctx.$("wq").value === "60" &&
-      ctx.$("horizon").value === "kort" && ctx.$("mode").value === "stijgers");
+    aanbevelingStap(function () {
+      return ctx.renderAanbevelingen().then(function () {
+        var lijst = ctx.$("aanbLijstWrap").innerHTML;
+        check("tabel rendert met panel-card", lijst.indexOf("panel-card") > -1, lijst.slice(0, 120));
+        check("alle 8 kandidaten staan in de tabel", (lijst.match(/<tr>/g) || []).length >= 8, "gevonden: " + (lijst.match(/<tr>/g) || []).length);
+        check("mix-paneel toont sectordonut van de top-20", ctx.$("aanbMixWrap").innerHTML.indexOf("Top-20 sectoren") > -1);
+        check("lege portefeuille: geen portefeuille-donut", ctx.$("aanbMixWrap").innerHTML.indexOf("Huidige portefeuille") === -1);
+        check("weging/horizon/modus zijn na afloop hersteld",
+          ctx.$("wm").value === "10" && ctx.$("wv").value === "0" && ctx.$("wg").value === "30" && ctx.$("wq").value === "60" &&
+          ctx.$("horizon").value === "kort" && ctx.$("mode").value === "stijgers");
+      });
+    });
 
     // positie al in bezit: weggefilterd, portefeuille-donut verschijnt, mix-badges geven advies
-    ctx.PORTFOLIO.push({ symbol: "AAA", qty: 10, buyPrice: 50, isin: "US0123456789", _fresh: { sector: "Technologie", price: 120 } });
-    ctx.renderAanbevelingen();
-    lijst = ctx.$("aanbLijstWrap").innerHTML;
-    check("positie in bezit is weggefilterd", lijst.indexOf(">AAA<") === -1, "AAA staat nog in de lijst");
-    check("melding over weggefilterde posities", lijst.indexOf("al in bezit") > -1);
-    check("portefeuille-donut rendert bij gevulde portefeuille", ctx.$("aanbMixWrap").innerHTML.indexOf("Huidige portefeuille") > -1);
-    check("mix-badges geven aanvullingsadvies", ctx.$("aanbLijstWrap").innerHTML.indexOf("vult") > -1 || ctx.$("aanbMixWrap").innerHTML.indexOf("interessant om te vullen") > -1);
+    aanbevelingStap(function () {
+      ctx.PORTFOLIO.push({ symbol: "AAA", qty: 10, buyPrice: 50, isin: "US0123456789", _fresh: { sector: "Technologie", price: 120 } });
+      return ctx.renderAanbevelingen().then(function () {
+        var lijst = ctx.$("aanbLijstWrap").innerHTML;
+        check("positie in bezit is weggefilterd", lijst.indexOf(">AAA<") === -1, "AAA staat nog in de lijst");
+        check("melding over weggefilterde posities", lijst.indexOf("al in bezit") > -1);
+        check("portefeuille-donut rendert bij gevulde portefeuille", ctx.$("aanbMixWrap").innerHTML.indexOf("Huidige portefeuille") > -1);
+        check("mix-badges geven aanvullingsadvies", ctx.$("aanbLijstWrap").innerHTML.indexOf("vult") > -1 || ctx.$("aanbMixWrap").innerHTML.indexOf("interessant om te vullen") > -1);
+      });
+    });
 
     // ETF-hint: een passend sectorfonds uit de laatste ETF-vergelijking dekt het gat
-    ctx.ETF_CURRENT = [
-      { symbol: "XLE", name: "Energy Select SPDR", ter: 0.09, top10: 75.0 },
-      { symbol: "XLC", name: "Communication Services Select SPDR", ter: 0.13, top10: 60.0 },
-      { symbol: "XLE2", name: "Energy Select SPDR duur", ter: 0.25 }
-    ];
-    ctx.renderAanbevelingen();
-    var mix = ctx.$("aanbMixWrap").innerHTML;
-    check("ETF-hint noemt het goedkoopste sectorfonds voor het gat", mix.indexOf("ETF voor Energie") > -1 && mix.indexOf("XLE") > -1, mix.slice(0, 200));
-    check("ETF-hint toont TER en top-10", mix.indexOf("TER 0.09%") > -1 && mix.indexOf("top-10 75%") > -1);
-    // herbereken knop bestaat en CSV-export werkt op de cache van de laatste berekening
-    ctx.Blob = function (parts) { this.parts = parts; };
-    ctx.URL = { createObjectURL: function () { return "blob:test"; }, revokeObjectURL: function () {} };
-    var gedownload = null;
-    ctx.document.createElement = function (tag) {
-      var e = h.el("export_" + tag);
-      e.click = function () { gedownload = e.download; };
-      return e;
-    };
-    ctx.exportAanbevelingenCsv();
-    check("CSV-export downloadt een aanbevelingen-bestand", /aanbevelingen-\d{4}-\d{2}-\d{2}\.csv/.test(gedownload || ""), "download: " + gedownload);
-    check("CSV-export meldt het aantal rijen", ctx.$("aanbStatus").innerHTML.indexOf("CSV ge\u00ebxporteerd") > -1);
+    aanbevelingStap(function () {
+      ctx.ETF_CURRENT = [
+        { symbol: "XLE", name: "Energy Select SPDR", ter: 0.09, top10: 75.0 },
+        { symbol: "XLC", name: "Communication Services Select SPDR", ter: 0.13, top10: 60.0 },
+        { symbol: "XLE2", name: "Energy Select SPDR duur", ter: 0.25 }
+      ];
+      return ctx.renderAanbevelingen().then(function () {
+        var mix = ctx.$("aanbMixWrap").innerHTML;
+        check("ETF-hint noemt het goedkoopste sectorfonds voor het gat", mix.indexOf("ETF voor Energie") > -1 && mix.indexOf("XLE") > -1, mix.slice(0, 200));
+        check("ETF-hint toont TER en top-10", mix.indexOf("TER 0.09%") > -1 && mix.indexOf("top-10 75%") > -1);
+      });
+    });
+
+    // CSV-export werkt op de cache van de laatste berekening
+    aanbevelingStap(function () {
+      ctx.Blob = function (parts) { this.parts = parts; };
+      ctx.URL = { createObjectURL: function () { return "blob:test"; }, revokeObjectURL: function () {} };
+      var gedownload = null;
+      ctx.document.createElement = function (tag) {
+        var e = h.el("export_" + tag);
+        e.click = function () { gedownload = e.download; };
+        return e;
+      };
+      ctx.exportAanbevelingenCsv();
+      check("CSV-export downloadt een aanbevelingen-bestand", /aanbevelingen-\d{4}-\d{2}-\d{2}\.csv/.test(gedownload || ""), "download: " + gedownload);
+      check("CSV-export meldt het aantal rijen", ctx.$("aanbStatus").innerHTML.indexOf("CSV ge\u00ebxporteerd") > -1);
+    });
+
     // archief-unie: kandidaten uit eerdere universa (bv. Europa na een S&P-500-run) verschijnen mee,
     // en bij een dubbele notering wint de recentste meting
-    ctx.ARCHIEF.aandelen["USZZZ"] = Object.assign({}, ctx.CURRENT[7], { symbol: "ZZZ", market: "EU", sector: "Consument", _opgehaald: Date.now() - 36 * 3600 * 1000 });
-    ctx.ARCHIEF.aandelen["USAAA"] = Object.assign({}, ctx.CURRENT[0], { symbol: "AAA", sector: "Verouderd uit archief" });
-    ctx.renderAanbevelingen();
-    lijst = ctx.$("aanbLijstWrap").innerHTML;
-    check("archief-kandidaat uit een ander universum verschijnt in de top-20", lijst.indexOf(">ZZZ<") > -1, "ZZZ ontbreekt");
-    check("archief-kandidaat krijgt een leeftijdslabel (uit archief \u00b7 1 dag geleden)", lijst.indexOf("uit archief") > -1);
-    check("dubbele notering: de laatste screening wint van het archief", lijst.indexOf("Verouderd uit archief") === -1);
-    check("bron-label telt de laatste screening en het archief apart",
-      /laatste screening \(\d+\) \+ archief \(\d+\)/.test(ctx.$("aanbBron").textContent), ctx.$("aanbBron").textContent);
+    aanbevelingStap(function () {
+      ctx.ARCHIEF.aandelen["USZZZ"] = Object.assign({}, ctx.CURRENT[7], { symbol: "ZZZ", market: "EU", sector: "Consument", _opgehaald: Date.now() - 36 * 3600 * 1000 });
+      ctx.ARCHIEF.aandelen["USAAA"] = Object.assign({}, ctx.CURRENT[0], { symbol: "AAA", sector: "Verouderd uit archief" });
+      return ctx.renderAanbevelingen().then(function () {
+        var lijst = ctx.$("aanbLijstWrap").innerHTML;
+        check("archief-kandidaat uit een ander universum verschijnt in de top-20", lijst.indexOf(">ZZZ<") > -1, "ZZZ ontbreekt");
+        check("archief-kandidaat krijgt een leeftijdslabel (uit archief \u00b7 1 dag geleden)", lijst.indexOf("uit archief") > -1);
+        check("dubbele notering: de laatste screening wint van het archief", lijst.indexOf("Verouderd uit archief") === -1);
+        check("bron-label telt de laatste screening en het archief apart",
+          /laatste screening \(\d+\) \+ archief \(\d+\)/.test(ctx.$("aanbBron").textContent), ctx.$("aanbBron").textContent);
+      });
+    });
 
     // lege laatste screening maar gevuld archief: de aanbeveling valt terug op het archief
-    ctx.CURRENT = []; ctx.ALLE_ANALYSES = [];
-    ctx.renderAanbevelingen();
-    check("lege laatste screening: aanbeveling valt terug op het archief", ctx.$("aanbBron").textContent.indexOf("archief (2)") > -1, ctx.$("aanbBron").textContent);
+    aanbevelingStap(function () {
+      ctx.CURRENT = []; ctx.ALLE_ANALYSES = [];
+      return ctx.renderAanbevelingen().then(function () {
+        check("lege laatste screening: aanbeveling valt terug op het archief", ctx.$("aanbBron").textContent.indexOf("archief (2)") > -1, ctx.$("aanbBron").textContent);
+      });
+    });
 
     // geen enkele data meer: nette melding en gewiste weergave
-    ctx.ARCHIEF.aandelen = {};
-    ctx.renderAanbevelingen();
-    check("melding zonder screening \u00e9n zonder archief", ctx.$("aanbStatus").innerHTML.indexOf("Nog geen screening") > -1);
-    check("lijst gewist zonder screening en archief", ctx.$("aanbLijstWrap").innerHTML === "");
-    ctx.exportAanbevelingenCsv();
-    check("CSV-export zonder cachefouten na wissen", ctx.$("aanbStatus").innerHTML.indexOf("Niets te exporteren") > -1);
+    aanbevelingStap(function () {
+      ctx.ARCHIEF.aandelen = {};
+      return ctx.renderAanbevelingen().then(function () {
+        check("melding zonder screening \u00e9n zonder archief", ctx.$("aanbStatus").innerHTML.indexOf("Nog geen screening") > -1);
+        check("lijst gewist zonder screening en archief", ctx.$("aanbLijstWrap").innerHTML === "");
+        ctx.exportAanbevelingenCsv();
+        check("CSV-export zonder cachefouten na wissen", ctx.$("aanbStatus").innerHTML.indexOf("Niets te exporteren") > -1);
+      });
+    });
+
+    // de eigenlijke regressie: het opgeslagen archief van een vorige sessie laden bij opstarten
+    aanbevelingStap(function () {
+      ctx.CURRENT = [aandeel("AAA", "Technologie", "US")];
+      ctx.ALLE_ANALYSES = ctx.CURRENT;
+      ctx.ARCHIEF.aandelen = {};
+      ctx.localStorage.setItem("kompas_archief", JSON.stringify({
+        aandelen: { "USQQQ": Object.assign(aandeel("QQQ", "Technologie", "US"), { _opgehaald: Date.now() }) },
+        etfs: {}
+      }));
+      return ctx.renderAanbevelingen().then(function () {
+        check("opstart-regressie: gearchiveerd effect uit een vorige sessie verschijnt na herlaad",
+          ctx.$("aanbBron").textContent.indexOf("archief (1)") > -1, ctx.$("aanbBron").textContent);
+        check("opstart-regressie: de archief-teller ziet het opgeslagen effect",
+          Object.keys(ctx.ARCHIEF.aandelen).length === 1 && !!ctx.ARCHIEF.aandelen.USQQQ);
+        ctx.localStorage.removeItem("kompas_archief");
+      });
+    });
+    reeks.push(aanbevelingStappen);
 
     // ---- echte dekkingsmeting via Finnhub-holdings (async) ----
     var fetchLog = [];
