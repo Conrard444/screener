@@ -963,7 +963,9 @@ details[open] > summary{margin-bottom:4px}
       van Greenblatt (winstrendement + kapitaalrendement, ranggewijs).
       Een aandeel moet het op <em>alle</em> profielen goed doen om bovenaan te staan
       &mdash; &eacute;&eacute;n hete factor is niet genoeg, wat precies het verschil is met de gewone
-      screener waar &eacute;&eacute;n weging de boer bepaalt. Posities die je al hebt verdwijnen uit de
+      screener waar &eacute;&eacute;n weging de boer bepaalt. De lijst combineert je <b>laatste screening met alles
+      in je archief</b>, dus de beste aandelen uit een S&amp;P-500-screening \u00e9n een Europese screening staan samen
+      in dezelfde top-20; archiefcijfers krijgen een leeftijdslabel. Posities die je al hebt verdwijnen uit de
       lijst; in plaats daarvan laat de mix-kolom zien welke kandidaat je portefeuille
       <em>verbreedt</em> qua sector of land. Net als de screener is dit een
       onderzoeksrangschikking op publieke cijfers, geen koopsignaal.
@@ -4028,14 +4030,16 @@ function exportAanbevelingenCsv(){
     if(st)st.innerHTML="Niets te exporteren \u2014 open het tabblad of klik Herberekenen zodra er een screening is.";
     return;
   }
-  var head=["rang","symbool","isin","naam","markt","sector","land"]
+  var head=["rang","symbool","isin","naam","markt","sector","land","bron"]
     .concat(AANBEVELING_PROFIELEN.map(function(p){return "profiel_"+p.naam.toLowerCase();}))
     .concat(["robust","mix"]);
   var rows=la.top.map(function(r,i){
     var d=r.d,code=(typeof isinOf==="function")?isinOf(d):null;
     var mb=aanbevelingMixBadge(d,la.mix);
+    var herkomst=(la.bronMap&&la.bronMap[aanbevelingSleutel(d)])||null;
     return [i+1,d.symbol,code,(d.name||(typeof NAAM.toon==="function"?NAAM.toon(d):d.symbol)),d.market,
-      (d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||""),(code?code.slice(0,2):"")]
+      (d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||""),(code?code.slice(0,2):""),
+      (herkomst?herkomst.bron:"")]
       .concat(r.per)
       .concat([(r.gem!=null?Math.round(r.gem):""),mb.tekst]).map(csvEsc).join(";");
   });
@@ -4047,10 +4051,44 @@ function exportAanbevelingenCsv(){
   if(st)st.innerHTML="CSV ge\u00ebxporteerd ("+la.top.length+" aanbevelingen, puntkomma-gescheiden voor Excel).";
 }
 
+// De aanbeveling rekent over alles wat er al aan data is: de laatste screening PLUS het
+// archief van alle eerdere ophalingen. Zo staan de beste aandelen uit \u00e9\u00e9n S&P-500-screening
+// \u00e9\u00e9n Europese screening in dezelfde top-20, i.p.v. alleen het universum dat je toevallig
+// als laatste screende. Bij een dubbele notering (zelfde effect in meerdere universa) wint de
+// recentste meting; de archiefversie krijgt een leeftijdslabel mee, want die cijfers dateren
+// van het moment van ophalen.
+function aanbevelingSleutel(d){
+  if(!d)return null;
+  var code=(typeof isinOf==="function")?isinOf(d):null;
+  return code||String(d.symbol||"").toUpperCase()||null;
+}
+function aanbevelingsVerzameling(){
+  var laatste=(typeof ALLE_ANALYSES!=="undefined"&&ALLE_ANALYSES.length)?ALLE_ANALYSES:CURRENT;
+  var vers={},oud={};
+  (laatste||[]).forEach(function(d){
+    var k=aanbevelingSleutel(d);
+    if(k&&!vers[k])vers[k]={d:d,bron:"laatste screening"};
+  });
+  archiefLijst("aandelen").forEach(function(d){
+    var k=aanbevelingSleutel(d);
+    if(!k||vers[k])return; // recentste meting wint
+    if(!oud[k])oud[k]={d:d,bron:"archief"};
+  });
+  return {
+    rijen:Object.keys(vers).map(function(k){return vers[k];})
+        .concat(Object.keys(oud).map(function(k){return oud[k];})),
+    aantalVers:Object.keys(vers).length,
+    aantalArchief:Object.keys(oud).length
+  };
+}
+
 function renderAanbevelingen(){
   var st=$('aanbStatus');
   if(!st)return;
-  var bron=(typeof ALLE_ANALYSES!=="undefined"&&ALLE_ANALYSES.length)?ALLE_ANALYSES:CURRENT;
+  var verz=aanbevelingsVerzameling();
+  var bronMap={};
+  verz.rijen.forEach(function(p){bronMap[aanbevelingSleutel(p.d)]=p;});
+  var bron=verz.rijen.map(function(p){return p.d;});
   if(!bron||!bron.length){
     AANBEVELING_LAATSTE=null;
     st.innerHTML="Nog geen screening om uit te raden \u2014 draai eerst een screening in het Aandelen-tabblad.";
@@ -4060,12 +4098,12 @@ function renderAanbevelingen(){
     return;
   }
   st.innerHTML="Aanbevelingen herrekend \u2014 profielscores via de bestaande scoreketens.";
-  $('aanbBron').textContent=bron.length+" effecten in de laatst opgehaalde screening";
+  $('aanbBron').textContent=bron.length+" effecten: laatste screening ("+verz.aantalVers+") + archief ("+verz.aantalArchief+")";
   var mix=aanbevelingMixHuidig();
   var alle=scoreMetProfielen(bron);
   var vrij=alle.filter(function(r){return !aanbevelingInBezit(r.d);});
   var top=vrij.slice(0,20);
-  AANBEVELING_LAATSTE={top:top,mix:mix,verwijderd:(alle.length-vrij.length),totaal:alle.length};
+  AANBEVELING_LAATSTE={top:top,mix:mix,bronMap:bronMap,verwijderd:(alle.length-vrij.length),totaal:alle.length};
   if(!top.length){
     $('aanbMixWrap').innerHTML="";
     $('aanbLijstWrap').innerHTML='<div class="empty">De hele screening zit al in je portefeuille \u2014 niets aan te vullen.</div>';
@@ -4159,8 +4197,13 @@ function renderAanbevelingen(){
     var d=r.d, badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
     var mb=aanbevelingMixBadge(d,mix);
     var profiel=r.per.map(function(s){return '<td class="num">'+(s==null?"\u2014":s)+'</td>';}).join("");
+    var herkomst=bronMap[aanbevelingSleutel(d)];
+    var oudLbl=(herkomst&&herkomst.bron==="archief")
+      ?'<span class="muted-klein" style="display:block" title="Dit aandeel komt uit je archief: de cijfers dateren van het moment van ophalen, niet van nu.">uit archief \u00b7 '+
+        (typeof archiefLeeftijd==="function"?archiefLeeftijd(d._opgehaald||Date.now()):"")+' geleden</span>'
+      :"";
     return '<tr><td class="num">'+(i+1)+'</td>'+
-      '<td class="l"><span class="tk">'+NAAM.toon(d,22)+'</span><span class="mkt '+d.market+'">'+d.market+'</span></td>'+
+      '<td class="l"><span class="tk">'+NAAM.toon(d,22)+'</span><span class="mkt '+d.market+'">'+d.market+'</span>'+oudLbl+'</td>'+
       '<td class="l" style="color:var(--muted);font-size:12px">'+(d.sector||(typeof SECTOR!=="undefined"&&SECTOR[d.symbol])||"\u2014")+'</td>'+
       profiel+
       '<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+
