@@ -132,7 +132,8 @@ function leesUniversa(html) {
 }
 
 // mini-CSV-parser met quote-ondersteuning (FinanceDatabase gebruikt ; als scheiding)
-function parseCsv(regel) {
+function parseCsv(regel, sep) {
+  sep = sep || ";";
   var uit = [], veld = "", inQuotes = false;
   for (var i = 0; i < regel.length; i++) {
     var c = regel[i];
@@ -141,7 +142,7 @@ function parseCsv(regel) {
       else if (c === '"') { inQuotes = false; }
       else { veld += c; }
     } else if (c === '"') { inQuotes = true; }
-    else if (c === ";") { uit.push(veld); veld = ""; }
+    else if (c === sep) { uit.push(veld); veld = ""; }
     else { veld += c; }
   }
   uit.push(veld);
@@ -151,14 +152,25 @@ function parseCsv(regel) {
 function fdIndexVanCsv(csv) {
   var regels = csv.split("\n").filter(function (r) { return r.trim().length; });
   if (!regels.length) return null;
-  var kop = parseCsv(regels[0]);
+  // scheidingsteken uit de kopregeldetectie: de echte FinanceDatabase-CSV's gebruiken
+  // komma's, de zelftest-fixture puntkomma's - de eerste bake leverde 0 equities omdat
+  // alleen op puntkomma's werd gesplitst (getest 02-12-2026)
+  var kopRuw = regels[0];
+  var inQ = false, telPunt = 0, telKomma = 0;
+  for (var k = 0; k < kopRuw.length; k++) {
+    if (kopRuw[k] === '"') inQ = !inQ;
+    else if (!inQ && kopRuw[k] === ";") telPunt++;
+    else if (!inQ && kopRuw[k] === ",") telKomma++;
+  }
+  var sep = telPunt > telKomma ? ";" : ",";
+  var kop = parseCsv(regels[0], sep);
   var kol = {};
   ["symbol", "name", "sector", "country", "isin"].forEach(function (k) {
     kol[k] = kop.indexOf(k);
   });
   var index = {};
   for (var i = 1; i < regels.length; i++) {
-    var r = parseCsv(regels[i]);
+    var r = parseCsv(regels[i], sep);
     var it = {
       ticker: kol.symbol >= 0 ? r[kol.symbol] : null,
       naam: kol.name >= 0 ? r[kol.name] : null,
@@ -399,6 +411,11 @@ function zelftest() {
   ok("universum-extractie vindt het EU-universum (ISIN's en EU-tickers)",
     uni.ISIN.indexOf("NL0010273215") > -1 && uni.ISIN.indexOf("AAPL") < 0 && uni.ISIN.length > 50);
   ok("CSV-parser met quotes en puntkomma", parseCsv('a;"b""c";d')[1] === 'b"c');
+  var fdCsvKomma = 'symbol,name,summary,currency,sector,industry_group,industry,exchange,mic,market,country,isin\n' +
+    'AAPL,"Apple Inc., Cupertino","techbedrijf",USD,Technology,Tech,Electronics,NASDAQ,XNGS,US,US,US0378331005';
+  var idxKomma = fdIndexVanCsv(fdCsvKomma);
+  ok("FD-index op komma-CSV (echt FinanceDatabase-formaat): naam met komma intact",
+    idxKomma.AAPL.naam === "Apple Inc., Cupertino" && idxKomma.US0378331005.naam === "Apple Inc., Cupertino");
   var idx = fdIndexVanCsv(fdCsv);
   ok("FD-index op ticker en ISIN", idx.AAPL.naam === "Apple Inc." && idx.NL0010273215.naam.indexOf("ASML") > -1);
   var jaren = edgarJaren(facts);
