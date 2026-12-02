@@ -20,7 +20,9 @@
 var fs = require("fs");
 var path = require("path");
 
-var UA = "Conrard444-screener-archief (github.com/Conrard444/screener)";
+// SEC fair-access vereist het formaat "projectnaam contact-e-mail": URL's, haakjes en
+// github.com-aliassen geven HTTP 403 (getest 02-12-2026); dit formaat geeft 200.
+var UA = "Conrard444-screener jonas444@duck.com";
 var FD_BASE = "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/database/equities";
 var SEC_TICKERS = "https://www.sec.gov/files/company_tickers.json";
 var SEC_FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK";
