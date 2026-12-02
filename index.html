@@ -828,6 +828,7 @@ details[open] > summary{margin-bottom:4px}
         <option value="essentie">Kolommen: essentie</option>
         <option value="waardering">Kolommen: waardering</option>
         <option value="kwaliteit">Kolommen: kwaliteit</option>
+        <option value="kortetermijn">Kolommen: kortetermijn</option>
         <option value="alles" selected>Kolommen: alles</option>
       </select>
       <button class="btn-go" id="run" aria-label="Voer screening uit">Screenen</button>
@@ -897,6 +898,7 @@ details[open] > summary{margin-bottom:4px}
 
   <div id="holdingsNote"></div>
   <div id="scoreVerdelingWrap"></div>
+  <div id="breedteWrap"></div>
   <div id="dailyDiffWrap"></div>
   <div class="scrollhint">&#8596; veeg horizontaal om alle kolommen te zien</div>
   <div class="panel-card tabel-scroll">
@@ -909,6 +911,11 @@ details[open] > summary{margin-bottom:4px}
           <th data-k="price" title="De huidige aandelenkoers. Op de gratis databron is dit meestal de slotkoers van de vorige handelsdag, niet realtime.">Koers<span class="q">?</span></th>
           <th data-k="chg" title="Hoeveel de koers vandaag is veranderd, in procent. Groen = gestegen, rood = gedaald.">&Delta; Dag<span class="q">?</span></th>
           <th data-k="mom" title="Momentum over circa 1 maand: hoe ver de koers boven of onder het gemiddelde van de laatste 50 handelsdagen ligt. Positief = stijgende trend, negatief = dalende trend.">Mom. 1M<span class="q">?</span></th>
+          <th data-k="mom121" title="12-1 momentum (Jegadeesh & Titman 1993): rendement over \u00f9 12 maanden met de laatste 30 dagen overgeslagen. Sterkst gedocumenteerde momentum-factor, maar traag: relevante horizon is maanden. Kandidaat-factor buiten de weging.">12\u22121<span class="q">?</span></th>
+          <th data-k="patroon" title="Candlestick-patroon op de laatste bars (50 = geen patroon, bullish engulfing/hammer +25, bearish engulfing -25). Kandidaat-factor buiten de weging.">Patroon<span class="q">?</span></th>
+          <th data-k="bollZ" title="Bollinger-positie: slotkoers t.o.v. het 20-daagse gemiddelde in 2\u03c3-eenheden. Onder -1 = oververkocht, boven +1 = overrekocht - zelfde omkeerhypothese als RSI, maar uit eigen koersen. Kandidaat-factor buiten de weging.">Boll<span class="q">?</span></th>
+          <th data-k="nr4" title="NR4 (Crabel): de laatste handelsdag had het kleinste hoog-laag-bereik van de laatste 4 dagen - compressie die vaak aan een uitbraak voorafgaat, zonder richting. Kandidaat-factor buiten de weging.">NR4<span class="q">?</span></th>
+          <th data-k="rvol" title="Relatief volume: volume van de laatste dag t.o.v. het gemiddelde van de 20 dagen erv\u00f3\u00f3r. >2 = opvallende volumetoename, de volumekant van vroegtijdige uitbraak-detectie. Kandidaat-factor buiten de weging.">R. Vol<span class="q">?</span></th>
           <th data-k="dd" title="Daling vanaf de hoogste koers van de afgelopen 52 weken, in procent. Een diepe daling kan een overdreven (macro-gedreven) afstraffing zijn óf een terecht signaal. Het label eronder vergelijkt met het sectorgemiddelde: 'met sector mee' wijst op een brede (macro) beweging, 'eigen probleem?' betekent dat dit aandeel veel harder viel dan sectorgenoten — dan weet de markt mogelijk iets bedrijfsspecifieks.">V.a. top<span class="q">?</span></th>
           <th data-k="vol" title="Jaarlijkse koersvolatiliteit, berekend uit de dagelijkse koersbewegingen v&oacute;&oacute;r dit moment (dus niet over de houdperiode). In de accuratessemeting presteerde de laagst volatiele kwintiel duidelijk het best (correlatie -0,41 met overrendement): de laag-vol anomalie. Het label eronder vergelijkt met de mediaan van de getoonde set.">Volat.<span class="q">?</span></th>
           <th data-k="pe" title="Koers/winst-verhouding (Price/Earnings). Hoeveel je betaalt per euro winst. Lager = goedkoper gewaardeerd. Bv. 15 betekent: 15x de jaarwinst. Erg hoog kan duur of sterk groeiverwachting betekenen.">P/E<span class="q">?</span></th>
@@ -1880,7 +1887,7 @@ var KERNVELDEN=[
   'roe','roce','margin','piotroski','altmanZ','roicSpread','aaqs',
   'profitContinuity','beneishFlag','beneishM','montierC',
   // kortetermijn-signalen uit de eigen koersreeks (kandidaat-factoren)
-  'mom121','patroon','patroonNaam','bollZ',
+  'mom121','patroon','patroonNaam','bollZ','nr4','rvol',
   // groei
   'revG','epsG',
   // koers en momentum
@@ -2872,6 +2879,7 @@ var COL_PRESETS={
   essentie:  ["symbol","sector","price","chg","score"],
   waardering:["symbol","price","pe","peg","pb","divYield","dd","upside","score"],
   kwaliteit: ["symbol","sector","divYield","revG","epsG","tempo","qual","trap","score"],
+  kortetermijn:["symbol","sector","price","chg","mom","mom121","patroon","bollZ","nr4","rvol","score"],
   alles:     null
 };
 function applyColumnPreset(containerSel,presetKey){
@@ -2895,6 +2903,18 @@ function applyColumnPreset(containerSel,presetKey){
   });
 }
 
+function marktbreedteBanner(rows){
+  var el=$('breedteWrap'); if(!el)return;
+  var n=0,op=0;
+  (rows||[]).forEach(function(d){ if(d&&d.mom1m!=null&&!isNaN(d.mom1m)){n++; if(d.mom1m>0)op++;} });
+  if(n<5){el.innerHTML='';return;}
+  var pct=Math.round(100*op/n);
+  var regime=pct>=60?'opwaarts':(pct<=40?'defensief':'neutraal');
+  var kleur=pct>=60?'var(--green)':(pct<=40?'var(--red)':'var(--ink)');
+  el.innerHTML='<div class="status">Marktbreedte: <b style="color:'+kleur+'">'+pct+'%</b> van deze set noteert boven het eigen 1-maandsmomentum '+
+    '\u2192 regime <b style="color:'+kleur+'">'+regime+'</b>. '+
+    '<span style="color:var(--muted)">Kortetermijnsignalen (12\u22121, patronen, Bollinger, NR4, relatief volume) lezen makkelijker in een opwaarts regime; in een defensief regime zijn omkeersignalen vaker valse starts. Geen onderdeel van de weging - context, geen oordeel.</span>';
+}
 function renderHoldingsNote(){
   var el=document.getElementById('holdingsNote'); if(!el)return;
   var isHoldingsRun = $('exchange') && $('exchange').value==="HOLDINGS";
@@ -4317,10 +4337,11 @@ function render(){
     var rows=source.map(function(d){var t=valueTrap(d);var gtW=VELD.groeiTempo.waarde(d);return Object.assign({},d,{_m:momentumScore(d),_v:valuationScore(d),_g:growthScore(d),_q:qualityScore(d),_s:totalScore(d),_c:compounderScore(d),_gc:gecombineerdeScore(d),_trap:t.level,_trapR:t.reason,_dek:dekkingAandeel(d),_tempo:(gtW?gtW.v:null)});});
   var volLijst=rows.map(function(d){return d.vol;}).filter(function(v){return v!=null;}).sort(function(a,b){return a-b;});
   var medVol=volLijst.length?volLijst[Math.floor(volLijst.length/2)]:null;
-  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",revG:"revG",epsG:"epsG",upside:"upside",_opgehaald:"_opgehaald",tempo:"_tempo",qual:"_q",trap:"_trap",score:"_s",altmanZ:"altmanZ",piotroski:"piotroski",divYield:"divYield",mcap:"_mcap"};
+  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",mom121:"mom121",patroon:"patroon",bollZ:"bollZ",nr4:"nr4",rvol:"rvol",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",revG:"revG",epsG:"epsG",upside:"upside",_opgehaald:"_opgehaald",tempo:"_tempo",qual:"_q",trap:"_trap",score:"_s",altmanZ:"altmanZ",piotroski:"piotroski",divYield:"divYield",mcap:"_mcap"};
   var k=km[sortKey]||"_s";
   rows.sort(function(a,b){var x=a[k],y=b[k];if(typeof x==="string")return sortDir*x.localeCompare(y);if(x==null)x=-Infinity;if(y==null)y=-Infinity;return sortDir*(x-y);});
   renderScoreVerdeling('scoreVerdelingWrap',rows);
+  marktbreedteBanner(rows);
   $('tbody').innerHTML=rows.map(function(d){
     var badge=scoreBadge(d._s);
     var trap=d._trap===2?trapBadge("danger","val-trap",d._trapR):d._trap===1?trapBadge("warn","let op",d._trapR):trapBadge("ok","consistent",d._trapR);
@@ -4359,6 +4380,11 @@ function render(){
             '</span>'
           :"")+
       '</td>'+
+      (d.mom121!=null?'<td class="num '+cls(d.mom121)+'">'+signed(d.mom121)+'</td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
+      (d.patroon!=null?'<td class="num">'+(d.patroonNaam?'<span style="font-size:10.5px" title="Patroon-score '+d.patroon+'">'+d.patroonNaam+'</span>':d.patroon)+'</td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
+      (d.bollZ!=null?'<td class="num '+(d.bollZ<=-1?'pos':(d.bollZ>=1?'neg':''))+'" title="Slotkoers t.o.v. het 20-daagse gemiddelde in 2\u03c3-eenheden">'+d.bollZ+'</td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
+      (d.nr4===1?'<td class="num"><span class="trap warn" title="Smalste dagbereik van de laatste 4 dagen: compressie v\u00f3\u00f3r een mogelijke uitbraak">NR4</span></td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
+      (d.rvol!=null?'<td class="num '+(d.rvol>=2?'pos':'')+'">\u00d7'+d.rvol+'</td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
       (function(){
         var v=d.dd!=null?signed(d.dd):'\u2014';
         var lbl='';
@@ -4781,7 +4807,7 @@ function dataCachePut(sym,d){
 // anders loop je bij grote screenings tegen de opslaglimiet van de browser aan
 var RUN_FIELDS=['symbol','name','isin','market','sector','price','chg','mom1m','dd','pe','peg','pb',
   'revG','epsG','roe','margin','de','piotroski','altmanZ','altmanZone','beneishFlag','beneishM','montierC','roicSpread',
-  'peVsHist','aaqs','roce','profitContinuity','expectedReturn','upside','fairValue','fairLow','fairHigh','mom121','patroon','patroonNaam','bollZ',
+  'peVsHist','aaqs','roce','profitContinuity','expectedReturn','upside','fairValue','fairLow','fairHigh','mom121','patroon','patroonNaam','bollZ','nr4','rvol',
   'impliedGrowth','upsideSource','vol','ter','aum','holdings','top10','yield','trackingIndex',
   'isLeveraged','isInverse','_mcap','_src'];
 function slimRun(data){
@@ -6724,6 +6750,40 @@ function bollZ(reeks){
   return +(((venster[19]-gem)/(2*sd)).toFixed(2));
 }
 
+// NR4 (Toby Crabel): de laatste bar heeft het kleinste hoog-laag-bereik van de laatste 4 bars -
+// compressie die vaak aan een uitbraak voorafgaat, maar zonder richting. Daarom een 0/1-vlag
+// (kandidaat-factor): de accuratessemeting kan zo apart toetsen of NR4-dagen daarna meer bewegen.
+// Ontbrekend hoog/laag of minder dan 4 bars: null, nooit gokken.
+function nr4Score(reeks){
+  var n=reeks?reeks.length:0;
+  if(n<4)return null;
+  var bereik=function(b){return (b&&b.h!=null&&b.l!=null&&b.h>=b.l)?(b.h-b.l):null;};
+  var laatste=bereik(reeks[n-1]);
+  if(laatste==null)return null;
+  for(var i=n-4;i<n-1;i++){
+    var b=bereik(reeks[i]);
+    if(b==null||b<=laatste)return 0;
+  }
+  return 1;
+}
+
+// Relatief volume: het volume van de laatste bar t.o.v. het gemiddelde van de 20 bars erv\u00f3\u00f3r.
+// >2 = opvallende volumetoename - de volumekant van PKScreener's vroegtijdige uitbraak-detectie.
+// Volume ontbreekt bij sommige bronnen (Eulerpool levert het niet altijd): dan null, nooit invullen.
+function rvolScore(reeks){
+  var n=reeks?reeks.length:0;
+  if(n<21)return null;
+  var laatste=reeks[n-1].v;
+  if(!(laatste>0))return null;
+  var som=0,tel=0;
+  for(var i=n-21;i<n-1;i++){
+    var v=reeks[i]&&reeks[i].v;
+    if(v!=null&&v>0){som+=v;tel++;}
+  }
+  if(tel<10||!(som>0))return null;
+  return +(laatste/(som/tel)).toFixed(1);
+}
+
 // signalen uit een reeks in \u00e9\u00e9n keer: teruggekeerd object wordt veld voor veld op de rij gezet
 function reeksSignalen(reeks){
   var uit={};
@@ -6734,6 +6794,10 @@ function reeksSignalen(reeks){
   if(p){uit.patroon=p.score;if(p.naam)uit.patroonNaam=p.naam;}
   var z=bollZ(reeks);
   if(z!=null)uit.bollZ=z;
+  var nr=nr4Score(reeks);
+  if(nr!=null)uit.nr4=nr;
+  var rv=rvolScore(reeks);
+  if(rv!=null)uit.rvol=rv;
   return uit;
 }
 
@@ -9752,7 +9816,8 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet){
     ["ramingsbijstelling","bijstelling"],["raming-spreiding","ramingSpreiding"],
     ["aandelenuitgifte","uitgifte"],["volatiliteit","vol"],["volatiliteit-score","volScore"],["max. terugval","maxTerugval"],
     ["compounder-profiel","comp"],["Beneish M-score","beneishM"],["Montier C-score","montierC"],
-    ["12-1 momentum","mom121"],["patroon-score","patroon"],["Bollinger z","bollZ"]
+    ["12-1 momentum","mom121"],["patroon-score","patroon"],["Bollinger z","bollZ"],
+    ["NR4-compressie","nr4"],["relatief volume","rvol"]
   ];
   var kandUit=[];
   kandidaten.forEach(function(k){
