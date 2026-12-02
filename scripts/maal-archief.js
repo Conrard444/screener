@@ -59,13 +59,35 @@ var FD_EXCHANGES = {
 
 function slaap(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
 
-// ---- Stooq-kleutersloot voor dagelijkse koersbars (VS-universum) ----
-// Stooq serveert per ticker een keyless CSV met de volledige dagelijkse geschiedenis
-// (Date,Open,High,Low,Close,Volume). Uat die reeks wordt de 12-1 momentum in CI berekend
-// (traag bewegende factor, een nacht versheid is ruim voldoende) en de laatste 40 bars
-// bewaard, waaruit de app zelf patronen, Bollinger en RSI/MFI rekent met dezelfde
-// functies als voor Europa - \u00e9\u00e9n implementatie, geen drift.
+// ---- dagelijkse koersbars (VS-universum): Yahoo primair, Stooq als terugval ----
+// Stooq serveert per ticker een keyless CSV, maar vanaf datacenter-IP's (GitHub Actions)
+// geeft het een anti-bot-HTML-pagina in plaats van CSV - getest 02-12-2026: de eerste bake
+// kreeg daardoor nul reeksen. De chart-API van Yahoo Finance is keyless JSON met volledige
+// dagelijkse OHLCV (2 jaar reikt ruim verder dan de 335 handelsdagen die 12-1 momentum
+// nodig heeft) en antwoordt w\u00e9l vanaf CI-runners. Uit de reeks wordt de 12-1 momentum in
+// CI berekend (traag bewegende factor, een nacht versheid is ruim voldoende) en de laatste
+// 40 bars bewaard, waaruit de app zelf patronen, Bollinger, NR4 en relatief volume rekent
+// met dezelfde functies als voor Europa - \u00e9\u00e9n implementatie, geen drift.
+var YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/";
 var STOOQ_BASE = "https://stooq.com/q/d/l/?s=";
+function parseerYahooChart(json) {
+  var r = json && json.chart && json.chart.result && json.chart.result[0];
+  if (!r || !Array.isArray(r.timestamp) || !Array.isArray(r.indicators.quote)) return null;
+  var q = r.indicators.quote[0];
+  var bars = [];
+  for (var i = 0; i < r.timestamp.length; i++) {
+    if (q.close[i] == null || !(q.close[i] > 0)) continue;
+    var d = new Date(r.timestamp[i] * 1000).toISOString().slice(0, 10);
+    bars.push([d,
+      q.open[i] != null ? +q.open[i] : null,
+      q.high[i] != null ? +q.high[i] : null,
+      q.low[i] != null ? +q.low[i] : null,
+      +q.close[i],
+      q.volume[i] != null ? +q.volume[i] : null]);
+  }
+  bars.sort(function (a, b) { return a[0] < b[0] ? -1 : 1; });
+  return bars;
+}
 function parseerStooqCsv(csv) {
   var regels = csv.split("\n").filter(function (r) { return r.trim().length && r.indexOf("Date;") !== 0 && r.indexOf("Date,") !== 0; });
   var bars = [];
@@ -214,14 +236,30 @@ function hoofd(fetchImpl, opties) {
   return Promise.all(fdTaken).then(function () {
     return tekst(SEC_TICKERS);
   }).then(function (txt) {
-    // 0) Stooq: dagelijkse koersbars per VS-ticker (keyless CSV), 12-1 momentum + laatste 40 bars
+    // 0) dagelijkse koersbars per VS-ticker: Yahoo primair, Stooq terugval (keyless)
     var prijssignalen = {};
     rapport.stooqOk = 0; rapport.stooqMislukt = [];
-    var stooqTaken = Promise.resolve();
+    rapport.koersBronnen = { yahoo: 0, stooq: 0 };
+    var koersTaken = Promise.resolve();
     uni.VS.forEach(function (sym) {
-      stooqTaken = stooqTaken.then(function () {
-        return tekst(STOOQ_BASE + sym.toLowerCase() + ".us&i=d").then(function (csv) {
-          var sig = stooqSignalen(parseerStooqCsv(csv));
+      koersTaken = koersTaken.then(function () {
+        var bars = tekst(YAHOO_CHART + encodeURIComponent(sym) + "?range=2y&interval=1d")
+          .then(function (t) {
+            var b = parseerYahooChart(JSON.parse(t));
+            if (!b || !b.length) throw new Error("lege reeks");
+            rapport.koersBronnen.yahoo++;
+            return b;
+          })
+          .catch(function () {
+            return tekst(STOOQ_BASE + sym.toLowerCase() + ".us&i=d").then(function (csv) {
+              var b = parseerStooqCsv(csv);
+              if (!b || !b.length) throw new Error("lege reeks");
+              rapport.koersBronnen.stooq++;
+              return b;
+            });
+          });
+        return bars.then(function (b) {
+          var sig = stooqSignalen(b);
           if (sig) { prijssignalen[sym] = sig; rapport.stooqOk++; }
           else rapport.stooqMislukt.push(sym);
         }).catch(function (e) {
@@ -229,7 +267,7 @@ function hoofd(fetchImpl, opties) {
         }).then(function () { return slaap(250 * vertraging); });
       });
     });
-    return stooqTaken.then(function () { return [txt, prijssignalen]; });
+    return koersTaken.then(function () { return [txt, prijssignalen]; });
   }).then(function (uit) {
     var txt = uit[0], prijssignalen = uit[1];
     var tickers = JSON.parse(txt);
@@ -264,7 +302,7 @@ function hoofd(fetchImpl, opties) {
     var fundamentals = uit[0], prijssignalen = uit[1];
     if (rapport.edgarOk === 0) throw new Error("EDGAR leverde niets - archief niet geschreven (last-good)");
     if (!rapport.fdBestanden.length) throw new Error("FinanceDatabase onbereikbaar - archief niet geschreven (last-good)");
-    if (rapport.stooqOk === 0) throw new Error("Stooq leverde geen enkele koersreeks - archief niet geschreven (last-good)");
+    if (rapport.stooqOk === 0) throw new Error("Yahoo \u00e9n Stooq leverden geen enkele koersreeks - archief niet geschreven (last-good)");
     var equities = {};
     uni.VS.forEach(function (sym) {
       var it = fdIndex[sym];
@@ -280,7 +318,7 @@ function hoofd(fetchImpl, opties) {
     });
     var archief = {
       gegenereerd: new Date().toISOString().slice(0, 10),
-      bronnen: ["SEC EDGAR companyfacts (publiek domein)", "FinanceDatabase (MIT)", "Stooq dagelijkse koersen (keyless)"],
+      bronnen: ["SEC EDGAR companyfacts (publiek domein)", "FinanceDatabase (MIT)", "Yahoo Finance dagelijkse koersen (keyless, terugval Stooq)"],
       rapport: rapport,
       equities: equities,
       fundamentals: fundamentals,
@@ -332,7 +370,19 @@ function zelftest() {
     }
     return regels.join("\n");
   })();
+  var yahooJson = (function () {
+    var ts = [], o = [], h = [], l = [], c = [], v = [];
+    for (var j = 400; j >= 0; j--) {
+      ts.push(Math.floor((Date.now() - j * 86400000) / 1000));
+      var slot = 100 + (400 - j) * 0.5;
+      o.push(slot - 1); h.push(slot + 1); l.push(slot - 2); c.push(slot); v.push(1000);
+    }
+    return JSON.stringify({ chart: { result: [{ timestamp: ts, indicators: { quote: [{ open: o, high: h, low: l, close: c, volume: v }] } }] } });
+  })();
   function nepFetch(url) {
+    if (String(url).indexOf("finance.yahoo.com") > -1) {
+      return Promise.resolve({ ok: true, text: function () { return Promise.resolve(yahooJson); } });
+    }
     if (String(url).indexOf("company_tickers.json") > -1) {
       return Promise.resolve({ ok: true, text: function () { return Promise.resolve(JSON.stringify({ "0": { cik_str: 320193, ticker: "AAPL" } })); } });
     }
@@ -356,6 +406,9 @@ function zelftest() {
   ok("EDGAR-kandidaat-tags: cashflow-post gevonden", jaren[0].ocf === 700);
   var sbars = parseerStooqCsv(stooqCsv);
   ok("Stooq-parser: 401 geldige bars met datum en slotkoers", sbars.length === 401 && sbars[0][0].length === 10);
+  var ybars = parseerYahooChart(JSON.parse(yahooJson));
+  ok("Yahoo-parser: 401 bars met datum, OHLC en volume", ybars != null && ybars.length === 401 && ybars[0][4] === 100 && ybars[400][4] === 300 && ybars[0][5] === 1000);
+  ok("Yahoo-parser: onvolledige of lege respons = null", parseerYahooChart({}) === null && parseerYahooChart(null) === null);
   var ssig = stooqSignalen(sbars);
   ok("Stooq-signalen: 12-1 momentum over de eigen reeks (basis op dag 335-terug)",
     ssig != null && ssig.mom121 > 20 && ssig.bars.length === 40, JSON.stringify(ssig && ssig.mom121));
