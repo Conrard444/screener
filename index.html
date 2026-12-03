@@ -4231,6 +4231,30 @@ function doelkoersVeld(obj){
   }
   return null;
 }
+function doelkoersDiep(obj){
+  var beste=null,besteScore=-1;
+  function keyScore(k){
+    var kl=k.toLowerCase();
+    if(!/(target|price|consensus)/.test(kl))return -1;
+    if(/high|low|median|min|max|count|analyst|number|date|symbol|isin|name|rating|grade|change|upside|percent|currency/.test(kl))return -1;
+    var s=0;
+    if(/consensus/.test(kl))s+=4;
+    if(/mean|average|avg/.test(kl))s+=3;
+    if(kl==="target"||kl==="pricetarget")s+=2;
+    return s;
+  }
+  function walk(o,depth){
+    if(!o||typeof o!=="object"||depth>5)return;
+    if(Array.isArray(o)){ o.forEach(function(x){ walk(x,depth+1); }); return; }
+    Object.keys(o).forEach(function(k){
+      var v=o[k], s=keyScore(k);
+      if(typeof v==="number"&&isFinite(v)&&v>0&&s>besteScore){ beste=v; besteScore=s; }
+      else if(v&&typeof v==="object")walk(v,depth+1);
+    });
+  }
+  walk(obj,0);
+  return beste;
+}
 function doelkoersFout(bron,e){
   if(!AANB_TARGET_STATS||!AANB_TARGET_STATS[bron])return;
   if(!AANB_TARGET_STATS[bron].voorbeeld)AANB_TARGET_STATS[bron].voorbeeld=(e&&e.msg)||String(e);
@@ -4247,10 +4271,17 @@ function haalEulerDoelkoers(identifier){
   }
   return getJson(EULER_BASE+"/equity/price-target/"+id+"?token="+tk)
     .then(function(r){
-      var t=doelkoersVeld(unwrap(r));
+      var u=unwrap(r);
+      var t=doelkoersVeld(u)||doelkoersDiep(u);
       if(t!=null)return t;
       return getJson(EULER_BASE+"/equity/price-target-consensus/"+id+"?token="+tk)
-        .then(function(r2){ return doelkoersVeld(unwrap(r2)); })
+        .then(function(r2){
+          var u2=unwrap(r2);
+          var t2=doelkoersVeld(u2)||doelkoersDiep(u2);
+          if(t2==null&&AANB_TARGET_STATS&&!AANB_TARGET_STATS.eulerpool.ruw)
+            AANB_TARGET_STATS.eulerpool.ruw=JSON.stringify(r2||r).slice(0,160);
+          return t2;
+        })
         .catch(function(e){ doelkoersFout("eulerpool",e); return null; });
     })
     .catch(function(e){ doelkoersFout("eulerpool",e); return null; });
@@ -4259,7 +4290,7 @@ function haalTargetUpside(sym,price,isin){
   if(Object.prototype.hasOwnProperty.call(AANB_TARGET_CACHE,sym))return Promise.resolve(AANB_TARGET_CACHE[sym]);
   if(!price||!(price>0))return Promise.resolve(null);
   if(!AANB_TARGET_STATS)AANB_TARGET_STATS={finnhub:{ok:0,mislukt:0},eulerpool:{ok:0,mislukt:0}};
-  var fnKey=finnhubSleutel();
+  var fnKey=(isin&&typeof ISIN_RE!=="undefined"&&ISIN_RE.test(isin))?null:finnhubSleutel();
   var finnhubP=fnKey
     ? getJson(FINNHUB_BASE+"/stock/price-target?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(fnKey))
         .then(function(r){ return (r&&r.targetMean!=null&&+r.targetMean>0)?+r.targetMean:null; })
@@ -4395,7 +4426,9 @@ function renderAanbSub(){
         function bronDeel(b){
           if(!s||!s[b])return "";
           var t=s[b];
-          return (b==="finnhub"?"Finnhub":"Eulerpool")+": "+t.ok+" raak / "+t.mislukt+" mislukt"+(t.voorbeeld?" (vb. \""+String(t.voorbeeld).slice(0,80)+"\")":"");
+          return (b==="finnhub"?"Finnhub":"Eulerpool")+": "+t.ok+" raak / "+t.mislukt+" mislukt"+
+            (t.voorbeeld?" (vb. \""+String(t.voorbeeld).slice(0,80)+"\")":"")+
+            (t.ruw?" (ruw: "+String(t.ruw)+")":"");
         }
         var detail=s?(" ("+bronDeel("finnhub")+(s.eulerpool&&(s.eulerpool.ok||s.eulerpool.mislukt)?", "+bronDeel("eulerpool"):"")+")"):"";
         if(n>0){ renderAanbSub(); if(st2)st2.innerHTML="Opwaarts potentieel aangevuld uit "+n+" analistendoelkoersen"+detail+" \u2014 de ranking weegt het potentieel nu mee."; }
