@@ -1906,8 +1906,8 @@ var KERNVELDEN=[
   'symbol','isin','name','ticker','queriedAs','sector','industry',
   // waardering
   'pe','peNorm','pb','peg','peVsHist',
-  // opwaarts potentieel (DCF-upside SecuritiesDB / verwacht rendement Eulerpool / P/E-historie)
-  'upside','expectedReturn','fairValue','upsideSource',
+  // opwaarts potentieel (DCF-upside SecuritiesDB / verwacht rendement Eulerpool / P/E-historie / analistendoelkoers Finnhub)
+  'upside','expectedReturn','fairValue','upsideSource','_targetUpside',
   // winstgevendheid en kwaliteit
   'roe','roce','margin','piotroski','altmanZ','roicSpread','aaqs',
   'profitContinuity','beneishFlag','beneishM','montierC',
@@ -4175,6 +4175,7 @@ function renderAanbevelingen(){
   var alle=scoreMetProfielen(bron);
   var vrij=alle.filter(function(r){return !aanbevelingInBezit(r.d);});
   var top=vrij.slice(0,20);
+  AANB_TARGET_GEPROBEERD=false;
   AANBEVELING_LAATSTE={top:top,mix:mix,bronMap:bronMap,alle:alle,vrij:vrij,verwijderd:(alle.length-vrij.length),totaal:alle.length};
   if(!top.length){
     $('aanbMixWrap').innerHTML="";
@@ -4200,9 +4201,40 @@ function beursdagSignaalScore(d){
 }
 function opwaartsPotentieelScore(d){
   if(!d)return null;
-  var up=(d.upside!=null)?+d.upside:(d.expectedReturn!=null?+d.expectedReturn:NaN);
+  var up=NaN,bron=null;
+  if(d.upside!=null){ up=+d.upside; bron=d.upsideSource||"dcf"; }
+  else if(d.expectedReturn!=null){ up=+d.expectedReturn; bron="eulerpool"; }
+  else if(d._targetUpside!=null){ up=+d._targetUpside; bron="analistendoelkoers (Finnhub)"; }
   if(isNaN(up))return null;
-  return {raw:+up.toFixed(1),score:clampScore((up+10)/40*100)};
+  return {raw:+up.toFixed(1),score:clampScore((up+10)/40*100),bron:bron};
+}
+var AANB_TARGET_CACHE={};
+var AANB_TARGET_GEPROBEERD=false;
+function haalTargetUpside(sym,price){
+  if(Object.prototype.hasOwnProperty.call(AANB_TARGET_CACHE,sym))return Promise.resolve(AANB_TARGET_CACHE[sym]);
+  if(typeof MULTI_KEYS==="undefined"||!MULTI_KEYS.finnhub||!price||!(price>0))return Promise.resolve(null);
+  return getJson(FINNHUB_BASE+"/stock/price-target?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(MULTI_KEYS.finnhub))
+    .then(function(r){
+      var t=(r&&r.targetMean!=null)?+r.targetMean:null;
+      var up=(t&&t>0)?+(((t-price)/price)*100).toFixed(1):null;
+      AANB_TARGET_CACHE[sym]=up;
+      return up;
+    })
+    .catch(function(){ AANB_TARGET_CACHE[sym]=null; return null; });
+}
+function haalTargetUpsides(rijen){
+  var items=(rijen||[]).map(function(r){
+    return {sym:r.d.symbol,callsPer:1,haal:function(){
+      return haalTargetUpside(r.d.symbol,r.d.price).then(function(up){
+        if(up!=null)r.d._targetUpside=up;
+        return up;
+      });
+    }};
+  });
+  if(!items.length)return Promise.resolve(0);
+  return OPHAALPOOL.loop(items,{parallel:5,throttle:true,status:function(){}}).then(function(res){
+    return ((res&&res.geslaagd)||[]).filter(function(g){ return g.data!=null; }).length;
+  });
 }
 function aanbevelingLangRijen(vrij){
   var idx=AANBEVELING_PROFIELEN.map(function(p,i){return p.horizon==="lang"?i:-1;}).filter(function(i){return i>=0;});
@@ -4221,10 +4253,10 @@ function aanbevelingKortRijen(vrij){
     if(potAanwezig){
       if(!pot)return null;
       var som=pot.score+(sig!=null?sig:0), telt=sig!=null?2:1;
-      return {d:r.d,per:r.per,sig:sig,upRaw:pot.raw,gem:Math.round(som/telt)};
+      return {d:r.d,per:r.per,sig:sig,upRaw:pot.raw,upBron:pot.bron,gem:Math.round(som/telt)};
     }
     if(!sig)return null;
-    return {d:r.d,per:r.per,sig:sig,upRaw:null,gem:sig};
+    return {d:r.d,per:r.per,sig:sig,upRaw:null,upBron:null,gem:sig};
   }).filter(function(r){return !!r;})
     .sort(function(a,b){return (b.gem||0)-(a.gem||0);});
 }
@@ -4281,6 +4313,13 @@ function renderAanbSub(){
     voet=bezitNote+'Alleen de lange-horizon-profielen (Wrd., Kwal. en de Magic Formula) bepalen deze rangschikking; de profielscores lopen via dezelfde scoreketens als de screener. Bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.';
   }else if(AANB_SUB==="kort"){
     var potAanwezig=vrij.some(function(r){ return opwaartsPotentieelScore(r.d)!=null; });
+    if(!potAanwezig&&!AANB_TARGET_GEPROBEERD&&typeof MULTI_KEYS!=="undefined"&&MULTI_KEYS.finnhub){
+      AANB_TARGET_GEPROBEERD=true;
+      var topKand=vrij.filter(function(r){ return beursdagSignaalScore(r.d)!=null; })
+        .sort(function(a,b){ return (beursdagSignaalScore(b.d)||0)-(beursdagSignaalScore(a.d)||0); })
+        .slice(0,30);
+      haalTargetUpsides(topKand).then(function(n){ if(n>0)renderAanbSub(); });
+    }
     rijen=aanbevelingKortRijen(vrij).slice(0,20);
     if(!rijen.length){
       $('aanbMixWrap').innerHTML="";
@@ -4289,18 +4328,18 @@ function renderAanbSub(){
     }
     kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
       '<th title="Gemiddelde van de beschikbare 1-3-beursdag-signalen uit de eigen koersreeks: candlestick-patroon (50 = geen patroon, bullish hoger), dagzet omgekeerd (hard gevallen = herstelpotentieel) en Bollinger-z (ver onder het 20-daagse gemiddelde = oververkocht). Zelfde omkeerhypothese als RSI (Jegadeesh 1990), horizon 1-3 beursdagen.">1-3d signaal<span class="q">?</span></th>'+
-      '<th title="Opwaarts potentieel in procent (DCF-upside van SecuritiesDB, verwacht rendement van Eulerpool, of P/E-afwijking t.o.v. de eigen 5-jaarshistorie). Zolang de screening dit cijfer levert is het verplicht: zonder opwaarts potentieel staat een aandeel niet in de lijst.">Potentieel<span class="q">?</span></th>'+
+      '<th title="Opwaarts potentieel in procent. Bron: DCF-upside van SecuritiesDB, verwacht rendement van Eulerpool, P/E-afwijking t.o.v. de eigen 5-jaarshistorie, of (als die ontbreken) de analistendoelkoers van Finnhub t.o.v. de koers. Zolang de screening dit cijfer levert is het verplicht: zonder opwaarts potentieel staat een aandeel niet in de lijst.">Potentieel<span class="q">?</span></th>'+
       '<th title="Gemiddelde van het 1-3-dagen-signaal en het opwaartse potentieel - om hoog te staan moet het kortetermijnpotentieel \u00e9n het korte signaal sterk zijn.">1-3d score<span class="q">?</span></th>'+
       mixKop+'</tr>';
     body=rijen.map(function(r,i){
       var badge=scoreBadge(r.gem!=null?Math.round(r.gem):null);
       return rijBegin(r,i)+
         '<td class="num">'+(r.sig==null?"\u2014":r.sig)+'</td>'+
-        '<td class="num">'+(r.upRaw!=null?((r.upRaw>0?"+":"")+r.upRaw+"%"):"\u2014")+'</td>'+
+        '<td class="num"'+(r.upBron?' title="Bron: '+r.upBron+'"':'')+'>'+(r.upRaw!=null?((r.upRaw>0?"+":"")+r.upRaw+"%"):"\u2014")+'</td>'+
         '<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+mixCel(r.d);
     }).join("");
     voet=bezitNote+'Rangschikking op 1-3 beursdagen: het gemiddelde van het 1-3-dagen-signaal (patroon, dagzet, Bollinger-z uit je eigen koersreeks) en het opwaartse potentieel. Het potentieel is verplicht - zonder dit cijfer geen plaats in deze lijst.'+
-      (potAanwezig?'':' <b>Let op:</b> opwaarts potentieel ontbreekt in deze screening (geen DCF van SecuritiesDB / verwacht rendement van Eulerpool), dus deze lijst rangschikt nu alleen op het 1-3d signaal.')+
+      (potAanwezig?'':' <b>Let op:</b> opwaarts potentieel ontbreekt in de screening-data (geen DCF van SecuritiesDB / verwacht rendement van Eulerpool); met een Finnhub-sleutel wordt de analistendoelkoers als bron beproefd. Als ook die ontbreekt, rangschikt deze lijst alleen op het 1-3d signaal.')+
       ' Eerlijke noot: dit is geen daghandel-tool; alle data zijn dagelijkse slotkoersen.';
   }else{
     rijen=la.top;
