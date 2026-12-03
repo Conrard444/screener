@@ -4176,6 +4176,7 @@ function renderAanbevelingen(){
   var vrij=alle.filter(function(r){return !aanbevelingInBezit(r.d);});
   var top=vrij.slice(0,20);
   AANB_TARGET_GEPROBEERD=false;
+  AANB_TARGET_STATS=null;
   AANBEVELING_LAATSTE={top:top,mix:mix,bronMap:bronMap,alle:alle,vrij:vrij,verwijderd:(alle.length-vrij.length),totaal:alle.length};
   if(!top.length){
     $('aanbMixWrap').innerHTML="";
@@ -4210,6 +4211,7 @@ function opwaartsPotentieelScore(d){
 }
 var AANB_TARGET_CACHE={};
 var AANB_TARGET_BRON={};
+var AANB_TARGET_STATS=null;
 var AANB_TARGET_GEPROBEERD=false;
 function finnhubSleutel(){
   if(typeof MULTI_KEYS!=="undefined"&&MULTI_KEYS.finnhub)return MULTI_KEYS.finnhub;
@@ -4252,6 +4254,7 @@ function haalEulerDoelkoers(identifier){
 function haalTargetUpside(sym,price,isin){
   if(Object.prototype.hasOwnProperty.call(AANB_TARGET_CACHE,sym))return Promise.resolve(AANB_TARGET_CACHE[sym]);
   if(!price||!(price>0))return Promise.resolve(null);
+  if(!AANB_TARGET_STATS)AANB_TARGET_STATS={finnhub:{ok:0,mislukt:0},eulerpool:{ok:0,mislukt:0}};
   var fnKey=finnhubSleutel();
   var finnhubP=fnKey
     ? getJson(FINNHUB_BASE+"/stock/price-target?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(fnKey))
@@ -4259,12 +4262,14 @@ function haalTargetUpside(sym,price,isin){
         .catch(function(){ return null; })
     : Promise.resolve(null);
   return finnhubP.then(function(t){
+    if(fnKey){ if(t!=null)AANB_TARGET_STATS.finnhub.ok++; else AANB_TARGET_STATS.finnhub.mislukt++; }
     if(t!=null){
       var up=+(((t-price)/price)*100).toFixed(1);
       AANB_TARGET_CACHE[sym]=up; AANB_TARGET_BRON[sym]="Finnhub";
       return up;
     }
     return haalEulerDoelkoers(isin||sym).then(function(t2){
+      if(eulerpoolSleutel()){ if(t2!=null)AANB_TARGET_STATS.eulerpool.ok++; else AANB_TARGET_STATS.eulerpool.mislukt++; }
       var up=(t2!=null)?+(((t2-price)/price)*100).toFixed(1):null;
       AANB_TARGET_CACHE[sym]=up; AANB_TARGET_BRON[sym]=up!=null?"Eulerpool":null;
       return up;
@@ -4369,14 +4374,23 @@ function renderAanbSub(){
     var potAanwezig=potAantal>0;
     if(potAantal<5&&!AANB_TARGET_GEPROBEERD&&(finnhubSleutel()||eulerpoolSleutel())){
       AANB_TARGET_GEPROBEERD=true;
+      AANB_TARGET_STATS={finnhub:{ok:0,mislukt:0},eulerpool:{ok:0,mislukt:0}};
       var topKand=vrij.filter(function(r){ return beursdagSignaalScore(r.d)!=null; })
         .sort(function(a,b){ return (beursdagSignaalScore(b.d)||0)-(beursdagSignaalScore(a.d)||0); })
         .slice(0,30);
+      if(topKand.length<30){
+        var rest=vrij.filter(function(r){ return r.d.price>0&&topKand.indexOf(r)<0; })
+          .sort(function(a,b){ return (b.gem||0)-(a.gem||0); })
+          .slice(0,30-topKand.length);
+        topKand=topKand.concat(rest);
+      }
       var st2=$('aanbStatus');
       if(st2)st2.innerHTML="Analistendoelkoersen ophalen (Finnhub / Eulerpool) voor de top-"+topKand.length+" kandidaten\u2026";
       haalTargetUpsides(topKand).then(function(n){
-        if(n>0){ renderAanbSub(); if(st2)st2.innerHTML="Opwaarts potentieel aangevuld uit "+n+" analistendoelkoersen (Finnhub / Eulerpool) \u2014 de ranking weegt het potentieel nu mee."; }
-        else if(st2)st2.innerHTML="Geen analistendoelkoersen ontvangen \u2014 de lijst rangschikt nu alleen op het 1-3d signaal. Controleer je Finnhub- en Eulerpool-sleutels bij Instellingen.";
+        var s=AANB_TARGET_STATS;
+        var detail=s?(" (Finnhub: "+s.finnhub.ok+" raak / "+s.finnhub.mislukt+" mislukt, Eulerpool: "+s.eulerpool.ok+" raak / "+s.eulerpool.mislukt+" mislukt)"):"";
+        if(n>0){ renderAanbSub(); if(st2)st2.innerHTML="Opwaarts potentieel aangevuld uit "+n+" analistendoelkoersen"+detail+" \u2014 de ranking weegt het potentieel nu mee."; }
+        else if(st2)st2.innerHTML="Geen analistendoelkoersen ontvangen"+detail+" \u2014 de lijst rangschikt nu alleen op het 1-3d signaal. Controleer je Finnhub- en Eulerpool-sleutels bij Instellingen (en of het price-target-endpoint op je tier is toegestaan).";
       });
     }
     var kortAlle=aanbevelingKortRijen(vrij);
