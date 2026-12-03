@@ -4333,7 +4333,9 @@ function renderAanbSub(){
         else if(st2)st2.innerHTML="Geen analistendoelkoersen ontvangen \u2014 de lijst rangschikt nu alleen op het 1-3d signaal. Controleer je Finnhub-sleutel bij Instellingen.";
       });
     }
-    rijen=aanbevelingKortRijen(vrij).slice(0,20);
+    var kortAlle=aanbevelingKortRijen(vrij);
+    var potMissen=potAanwezig?(vrij.length-kortAlle.length):0;
+    rijen=kortAlle.slice(0,20);
     if(!rijen.length){
       $('aanbMixWrap').innerHTML="";
       $('aanbLijstWrap').innerHTML='<div class="empty">Geen 1-3-dagen kandidaten in deze screening &mdash; er is geen 1-3-beursdag-signaal (koersreeks) of geen opwaarts potentieel gevonden. Koerssignalen komen uit de koersfeed (Finnhub / Eulerpool-charting); het opwaarts potentieel uit de DCF van SecuritiesDB of het verwachte rendement van Eulerpool. Controleer je sleutels bij Instellingen en draai daarna opnieuw een screening.</div>';
@@ -4352,7 +4354,9 @@ function renderAanbSub(){
         '<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+mixCel(r.d);
     }).join("");
     voet=bezitNote+'Rangschikking op 1-3 beursdagen: het gemiddelde van het 1-3-dagen-signaal (patroon, dagzet, Bollinger-z uit je eigen koersreeks) en het opwaartse potentieel. Het potentieel is verplicht - zonder dit cijfer geen plaats in deze lijst.'+
-      (potAanwezig?'':' <b>Let op:</b> opwaarts potentieel ontbreekt in de screening-data (geen DCF van SecuritiesDB / verwacht rendement van Eulerpool); met een Finnhub-sleutel wordt de analistendoelkoers als bron beproefd. Als ook die ontbreekt, rangschikt deze lijst alleen op het 1-3d signaal.')+
+      (potAanwezig
+        ?(potMissen>0?' '+potMissen+' van '+vrij.length+' kandidaten zonder opwaarts potentieel niet meegenomen (de doelkoers-probe dekt de top-30; Finnhub dekt vooral VS). ':'')
+        :' <b>Let op:</b> opwaarts potentieel ontbreekt in de screening-data (geen DCF van SecuritiesDB / verwacht rendement van Eulerpool); met een Finnhub-sleutel wordt de analistendoelkoers als bron beproefd. Als ook die ontbreekt, rangschikt deze lijst alleen op het 1-3d signaal.')+
       ' Eerlijke noot: dit is geen daghandel-tool; alle data zijn dagelijkse slotkoersen.';
   }else{
     rijen=la.top;
