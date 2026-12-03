@@ -996,8 +996,8 @@ details[open] > summary{margin-bottom:4px}
       <b>Langetermijn</b> rangschikt alleen op de langetermijn-profielen (waarde, kwaliteit
       en de Magic Formula van Greenblatt), en <b>1-3 dagen</b> rangschikt op de
       1-3-beursdag-signalen uit je eigen koersreeks (candlestick-patroon, dagzet, Bollinger)
-      <em>samen met</em> het opwaartse potentieel &mdash; zonder noemenswaardig opwaarts
-      potentieel kan een aandeel in dat subtabblad niet hoog eindigen. Net als de screener
+      <em>samen met</em> het opwaartse potentieel &mdash; zolang de screening dat cijfer levert,
+      kan een aandeel zonder noemenswaardig opwaarts potentieel in dat subtabblad niet hoog eindigen. Net als de screener
       is dit een onderzoeksrangschikking op publieke cijfers, geen koopsignaal.
     </p>
     <div id="aanbMixWrap"></div>
@@ -4214,12 +4214,17 @@ function aanbevelingLangRijen(vrij){
     .sort(function(a,b){return (b.gem||0)-(a.gem||0);});
 }
 function aanbevelingKortRijen(vrij){
+  var potAanwezig=(vrij||[]).some(function(r){ return opwaartsPotentieelScore(r.d)!=null; });
   return (vrij||[]).map(function(r){
     var pot=opwaartsPotentieelScore(r.d);
-    if(!pot)return null;
     var sig=beursdagSignaalScore(r.d);
-    var som=pot.score+(sig!=null?sig:0), telt=sig!=null?2:1;
-    return {d:r.d,per:r.per,sig:sig,upRaw:pot.raw,gem:Math.round(som/telt)};
+    if(potAanwezig){
+      if(!pot)return null;
+      var som=pot.score+(sig!=null?sig:0), telt=sig!=null?2:1;
+      return {d:r.d,per:r.per,sig:sig,upRaw:pot.raw,gem:Math.round(som/telt)};
+    }
+    if(!sig)return null;
+    return {d:r.d,per:r.per,sig:sig,upRaw:null,gem:sig};
   }).filter(function(r){return !!r;})
     .sort(function(a,b){return (b.gem||0)-(a.gem||0);});
 }
@@ -4258,6 +4263,11 @@ function renderAanbSub(){
   var rijen,kop,body,voet;
   if(AANB_SUB==="lang"){
     rijen=aanbevelingLangRijen(vrij).slice(0,20);
+    if(!rijen.length){
+      $('aanbMixWrap').innerHTML="";
+      $('aanbLijstWrap').innerHTML='<div class="empty">Geen langetermijn-kandidaten in deze screening &mdash; te weinig langetermijn-profielen met data (minimaal twee van Wrd., Kwal. en Greenblatt nodig).</div>';
+      return;
+    }
     var idx=AANBEVELING_PROFIELEN.map(function(p,i){return p.horizon==="lang"?i:-1;}).filter(function(i){return i>=0;});
     kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
       idx.map(function(i){var p=AANBEVELING_PROFIELEN[i];return '<th title="'+p.uitleg+'">'+p.naam+'<span class="q">?</span></th>';}).join("")+
@@ -4270,10 +4280,16 @@ function renderAanbSub(){
     }).join("");
     voet=bezitNote+'Alleen de lange-horizon-profielen (Wrd., Kwal. en de Magic Formula) bepalen deze rangschikking; de profielscores lopen via dezelfde scoreketens als de screener. Bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.';
   }else if(AANB_SUB==="kort"){
+    var potAanwezig=vrij.some(function(r){ return opwaartsPotentieelScore(r.d)!=null; });
     rijen=aanbevelingKortRijen(vrij).slice(0,20);
+    if(!rijen.length){
+      $('aanbMixWrap').innerHTML="";
+      $('aanbLijstWrap').innerHTML='<div class="empty">Geen 1-3-dagen kandidaten in deze screening &mdash; er is geen 1-3-beursdag-signaal (koersreeks) of geen opwaarts potentieel gevonden. Koerssignalen komen uit de koersfeed (Finnhub / Eulerpool-charting); het opwaarts potentieel uit de DCF van SecuritiesDB of het verwachte rendement van Eulerpool. Controleer je sleutels bij Instellingen en draai daarna opnieuw een screening.</div>';
+      return;
+    }
     kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
       '<th title="Gemiddelde van de beschikbare 1-3-beursdag-signalen uit de eigen koersreeks: candlestick-patroon (50 = geen patroon, bullish hoger), dagzet omgekeerd (hard gevallen = herstelpotentieel) en Bollinger-z (ver onder het 20-daagse gemiddelde = oververkocht). Zelfde omkeerhypothese als RSI (Jegadeesh 1990), horizon 1-3 beursdagen.">1-3d signaal<span class="q">?</span></th>'+
-      '<th title="Opwaarts potentieel in procent (DCF-upside van SecuritiesDB, verwacht rendement van Eulerpool, of P/E-afwijking t.o.v. de eigen 5-jaarshistorie). Verplicht in deze lijst: zonder dit cijfer staat een aandeel hier niet.">Potentieel<span class="q">?</span></th>'+
+      '<th title="Opwaarts potentieel in procent (DCF-upside van SecuritiesDB, verwacht rendement van Eulerpool, of P/E-afwijking t.o.v. de eigen 5-jaarshistorie). Zolang de screening dit cijfer levert is het verplicht: zonder opwaarts potentieel staat een aandeel niet in de lijst.">Potentieel<span class="q">?</span></th>'+
       '<th title="Gemiddelde van het 1-3-dagen-signaal en het opwaartse potentieel - om hoog te staan moet het kortetermijnpotentieel \u00e9n het korte signaal sterk zijn.">1-3d score<span class="q">?</span></th>'+
       mixKop+'</tr>';
     body=rijen.map(function(r,i){
@@ -4283,7 +4299,9 @@ function renderAanbSub(){
         '<td class="num">'+(r.upRaw!=null?((r.upRaw>0?"+":"")+r.upRaw+"%"):"\u2014")+'</td>'+
         '<td class="scorecell">'+(r.gem==null?"\u2014":badge)+'</td>'+mixCel(r.d);
     }).join("");
-    voet=bezitNote+'Rangschikking op 1-3 beursdagen: het gemiddelde van het 1-3-dagen-signaal (patroon, dagzet, Bollinger-z uit je eigen koersreeks) en het opwaartse potentieel. Het potentieel is verplicht - zonder dit cijfer geen plaats in deze lijst. Eerlijke noot: dit is geen daghandel-tool; alle data zijn dagelijkse slotkoersen.';
+    voet=bezitNote+'Rangschikking op 1-3 beursdagen: het gemiddelde van het 1-3-dagen-signaal (patroon, dagzet, Bollinger-z uit je eigen koersreeks) en het opwaartse potentieel. Het potentieel is verplicht - zonder dit cijfer geen plaats in deze lijst.'+
+      (potAanwezig?'':' <b>Let op:</b> opwaarts potentieel ontbreekt in deze screening (geen DCF van SecuritiesDB / verwacht rendement van Eulerpool), dus deze lijst rangschikt nu alleen op het 1-3d signaal.')+
+      ' Eerlijke noot: dit is geen daghandel-tool; alle data zijn dagelijkse slotkoersen.';
   }else{
     rijen=la.top;
     kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
