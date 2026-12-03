@@ -4326,7 +4326,12 @@ function renderAanbSub(){
       var topKand=vrij.filter(function(r){ return beursdagSignaalScore(r.d)!=null; })
         .sort(function(a,b){ return (beursdagSignaalScore(b.d)||0)-(beursdagSignaalScore(a.d)||0); })
         .slice(0,30);
-      haalTargetUpsides(topKand).then(function(n){ if(n>0)renderAanbSub(); });
+      var st2=$('aanbStatus');
+      if(st2)st2.innerHTML="Analistendoelkoersen ophalen (Finnhub) voor de top-"+topKand.length+" kandidaten\u2026";
+      haalTargetUpsides(topKand).then(function(n){
+        if(n>0){ renderAanbSub(); if(st2)st2.innerHTML="Opwaarts potentieel aangevuld uit "+n+" analistendoelkoersen (Finnhub) \u2014 de ranking weegt het potentieel nu mee."; }
+        else if(st2)st2.innerHTML="Geen analistendoelkoersen ontvangen \u2014 de lijst rangschikt nu alleen op het 1-3d signaal. Controleer je Finnhub-sleutel bij Instellingen.";
+      });
     }
     rijen=aanbevelingKortRijen(vrij).slice(0,20);
     if(!rijen.length){
