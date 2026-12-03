@@ -4231,6 +4231,10 @@ function doelkoersVeld(obj){
   }
   return null;
 }
+function doelkoersFout(bron,e){
+  if(!AANB_TARGET_STATS||!AANB_TARGET_STATS[bron])return;
+  if(!AANB_TARGET_STATS[bron].voorbeeld)AANB_TARGET_STATS[bron].voorbeeld=(e&&e.msg)||String(e);
+}
 function haalEulerDoelkoers(identifier){
   var key=eulerpoolSleutel();
   if(!key||!identifier)return Promise.resolve(null);
@@ -4247,9 +4251,9 @@ function haalEulerDoelkoers(identifier){
       if(t!=null)return t;
       return getJson(EULER_BASE+"/equity/price-target-consensus/"+id+"?token="+tk)
         .then(function(r2){ return doelkoersVeld(unwrap(r2)); })
-        .catch(function(){ return null; });
+        .catch(function(e){ doelkoersFout("eulerpool",e); return null; });
     })
-    .catch(function(){ return null; });
+    .catch(function(e){ doelkoersFout("eulerpool",e); return null; });
 }
 function haalTargetUpside(sym,price,isin){
   if(Object.prototype.hasOwnProperty.call(AANB_TARGET_CACHE,sym))return Promise.resolve(AANB_TARGET_CACHE[sym]);
@@ -4259,7 +4263,7 @@ function haalTargetUpside(sym,price,isin){
   var finnhubP=fnKey
     ? getJson(FINNHUB_BASE+"/stock/price-target?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(fnKey))
         .then(function(r){ return (r&&r.targetMean!=null&&+r.targetMean>0)?+r.targetMean:null; })
-        .catch(function(){ return null; })
+        .catch(function(e){ doelkoersFout("finnhub",e); return null; })
     : Promise.resolve(null);
   return finnhubP.then(function(t){
     if(fnKey){ if(t!=null)AANB_TARGET_STATS.finnhub.ok++; else AANB_TARGET_STATS.finnhub.mislukt++; }
@@ -4388,7 +4392,12 @@ function renderAanbSub(){
       if(st2)st2.innerHTML="Analistendoelkoersen ophalen (Finnhub / Eulerpool) voor de top-"+topKand.length+" kandidaten\u2026";
       haalTargetUpsides(topKand).then(function(n){
         var s=AANB_TARGET_STATS;
-        var detail=s?(" (Finnhub: "+s.finnhub.ok+" raak / "+s.finnhub.mislukt+" mislukt, Eulerpool: "+s.eulerpool.ok+" raak / "+s.eulerpool.mislukt+" mislukt)"):"";
+        function bronDeel(b){
+          if(!s||!s[b])return "";
+          var t=s[b];
+          return (b==="finnhub"?"Finnhub":"Eulerpool")+": "+t.ok+" raak / "+t.mislukt+" mislukt"+(t.voorbeeld?" (vb. \""+String(t.voorbeeld).slice(0,80)+"\")":"");
+        }
+        var detail=s?(" ("+bronDeel("finnhub")+(s.eulerpool&&(s.eulerpool.ok||s.eulerpool.mislukt)?", "+bronDeel("eulerpool"):"")+")"):"";
         if(n>0){ renderAanbSub(); if(st2)st2.innerHTML="Opwaarts potentieel aangevuld uit "+n+" analistendoelkoersen"+detail+" \u2014 de ranking weegt het potentieel nu mee."; }
         else if(st2)st2.innerHTML="Geen analistendoelkoersen ontvangen"+detail+" \u2014 de lijst rangschikt nu alleen op het 1-3d signaal. Controleer je Finnhub- en Eulerpool-sleutels bij Instellingen (en of het price-target-endpoint op je tier is toegestaan).";
       });
