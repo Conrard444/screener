@@ -4204,11 +4204,12 @@ function opwaartsPotentieelScore(d){
   var up=NaN,bron=null;
   if(d.upside!=null){ up=+d.upside; bron=d.upsideSource||"dcf"; }
   else if(d.expectedReturn!=null){ up=+d.expectedReturn; bron="eulerpool"; }
-  else if(d._targetUpside!=null){ up=+d._targetUpside; bron="analistendoelkoers (Finnhub)"; }
+  else if(d._targetUpside!=null){ up=+d._targetUpside; bron="analistendoelkoers ("+(d._targetBron||"Finnhub")+")"; }
   if(isNaN(up))return null;
   return {raw:+up.toFixed(1),score:clampScore((up+10)/40*100),bron:bron};
 }
 var AANB_TARGET_CACHE={};
+var AANB_TARGET_BRON={};
 var AANB_TARGET_GEPROBEERD=false;
 function finnhubSleutel(){
   if(typeof MULTI_KEYS!=="undefined"&&MULTI_KEYS.finnhub)return MULTI_KEYS.finnhub;
@@ -4216,24 +4217,69 @@ function finnhubSleutel(){
     return $('apikey').value.trim();
   return null;
 }
-function haalTargetUpside(sym,price){
-  if(Object.prototype.hasOwnProperty.call(AANB_TARGET_CACHE,sym))return Promise.resolve(AANB_TARGET_CACHE[sym]);
-  var key=finnhubSleutel();
-  if(!key||!price||!(price>0))return Promise.resolve(null);
-  return getJson(FINNHUB_BASE+"/stock/price-target?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(key))
+function eulerpoolSleutel(){
+  return (typeof MULTI_KEYS!=="undefined"&&MULTI_KEYS.eulerpool)?MULTI_KEYS.eulerpool:null;
+}
+function doelkoersVeld(obj){
+  if(!obj||typeof obj!=="object")return null;
+  var namen=["targetConsensus","priceTarget","target","targetMean","priceTargetMean","consensus","mean","priceTargetConsensus"];
+  for(var i=0;i<namen.length;i++){
+    var v=obj[namen[i]];
+    if(v!=null&&!isNaN(+v)&&+v>0)return +v;
+  }
+  return null;
+}
+function haalEulerDoelkoers(identifier){
+  var key=eulerpoolSleutel();
+  if(!key||!identifier)return Promise.resolve(null);
+  var id=encodeURIComponent(identifier);
+  var tk=encodeURIComponent(key);
+  function unwrap(r){
+    if(Array.isArray(r))return r[0]||null;
+    if(r&&r.data&&!Array.isArray(r.data))return r.data;
+    return r;
+  }
+  return getJson(EULER_BASE+"/equity/price-target/"+id+"?token="+tk)
     .then(function(r){
-      var t=(r&&r.targetMean!=null)?+r.targetMean:null;
-      var up=(t&&t>0)?+(((t-price)/price)*100).toFixed(1):null;
-      AANB_TARGET_CACHE[sym]=up;
-      return up;
+      var t=doelkoersVeld(unwrap(r));
+      if(t!=null)return t;
+      return getJson(EULER_BASE+"/equity/price-target-consensus/"+id+"?token="+tk)
+        .then(function(r2){ return doelkoersVeld(unwrap(r2)); })
+        .catch(function(){ return null; });
     })
-    .catch(function(){ AANB_TARGET_CACHE[sym]=null; return null; });
+    .catch(function(){ return null; });
+}
+function haalTargetUpside(sym,price,isin){
+  if(Object.prototype.hasOwnProperty.call(AANB_TARGET_CACHE,sym))return Promise.resolve(AANB_TARGET_CACHE[sym]);
+  if(!price||!(price>0))return Promise.resolve(null);
+  var fnKey=finnhubSleutel();
+  var finnhubP=fnKey
+    ? getJson(FINNHUB_BASE+"/stock/price-target?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(fnKey))
+        .then(function(r){ return (r&&r.targetMean!=null&&+r.targetMean>0)?+r.targetMean:null; })
+        .catch(function(){ return null; })
+    : Promise.resolve(null);
+  return finnhubP.then(function(t){
+    if(t!=null){
+      var up=+(((t-price)/price)*100).toFixed(1);
+      AANB_TARGET_CACHE[sym]=up; AANB_TARGET_BRON[sym]="Finnhub";
+      return up;
+    }
+    return haalEulerDoelkoers(isin||sym).then(function(t2){
+      var up=(t2!=null)?+(((t2-price)/price)*100).toFixed(1):null;
+      AANB_TARGET_CACHE[sym]=up; AANB_TARGET_BRON[sym]=up!=null?"Eulerpool":null;
+      return up;
+    });
+  }).catch(function(){ AANB_TARGET_CACHE[sym]=null; AANB_TARGET_BRON[sym]=null; return null; });
 }
 function haalTargetUpsides(rijen){
   var items=(rijen||[]).map(function(r){
     return {sym:r.d.symbol,callsPer:1,haal:function(){
-      return haalTargetUpside(r.d.symbol,r.d.price).then(function(up){
-        if(up!=null)r.d._targetUpside=up;
+      var isin=(typeof isinOf==="function")?isinOf(r.d):(r.d.isin||null);
+      return haalTargetUpside(r.d.symbol,r.d.price,isin).then(function(up){
+        if(up!=null){
+          r.d._targetUpside=up;
+          if(AANB_TARGET_BRON[r.d.symbol])r.d._targetBron=AANB_TARGET_BRON[r.d.symbol];
+        }
         return up;
       });
     }};
@@ -4321,16 +4367,16 @@ function renderAanbSub(){
   }else if(AANB_SUB==="kort"){
     var potAantal=vrij.filter(function(r){ return opwaartsPotentieelScore(r.d)!=null; }).length;
     var potAanwezig=potAantal>0;
-    if(potAantal<5&&!AANB_TARGET_GEPROBEERD&&finnhubSleutel()){
+    if(potAantal<5&&!AANB_TARGET_GEPROBEERD&&(finnhubSleutel()||eulerpoolSleutel())){
       AANB_TARGET_GEPROBEERD=true;
       var topKand=vrij.filter(function(r){ return beursdagSignaalScore(r.d)!=null; })
         .sort(function(a,b){ return (beursdagSignaalScore(b.d)||0)-(beursdagSignaalScore(a.d)||0); })
         .slice(0,30);
       var st2=$('aanbStatus');
-      if(st2)st2.innerHTML="Analistendoelkoersen ophalen (Finnhub) voor de top-"+topKand.length+" kandidaten\u2026";
+      if(st2)st2.innerHTML="Analistendoelkoersen ophalen (Finnhub / Eulerpool) voor de top-"+topKand.length+" kandidaten\u2026";
       haalTargetUpsides(topKand).then(function(n){
-        if(n>0){ renderAanbSub(); if(st2)st2.innerHTML="Opwaarts potentieel aangevuld uit "+n+" analistendoelkoersen (Finnhub) \u2014 de ranking weegt het potentieel nu mee."; }
-        else if(st2)st2.innerHTML="Geen analistendoelkoersen ontvangen \u2014 de lijst rangschikt nu alleen op het 1-3d signaal. Controleer je Finnhub-sleutel bij Instellingen.";
+        if(n>0){ renderAanbSub(); if(st2)st2.innerHTML="Opwaarts potentieel aangevuld uit "+n+" analistendoelkoersen (Finnhub / Eulerpool) \u2014 de ranking weegt het potentieel nu mee."; }
+        else if(st2)st2.innerHTML="Geen analistendoelkoersen ontvangen \u2014 de lijst rangschikt nu alleen op het 1-3d signaal. Controleer je Finnhub- en Eulerpool-sleutels bij Instellingen.";
       });
     }
     var kortAlle=aanbevelingKortRijen(vrij);
@@ -4343,7 +4389,7 @@ function renderAanbSub(){
     }
     kop='<tr><th class="l">#</th><th class="l">Effect</th><th class="l">Sector</th>'+
       '<th title="Gemiddelde van de beschikbare 1-3-beursdag-signalen uit de eigen koersreeks: candlestick-patroon (50 = geen patroon, bullish hoger), dagzet omgekeerd (hard gevallen = herstelpotentieel) en Bollinger-z (ver onder het 20-daagse gemiddelde = oververkocht). Zelfde omkeerhypothese als RSI (Jegadeesh 1990), horizon 1-3 beursdagen.">1-3d signaal<span class="q">?</span></th>'+
-      '<th title="Opwaarts potentieel in procent. Bron: DCF-upside van SecuritiesDB, verwacht rendement van Eulerpool, P/E-afwijking t.o.v. de eigen 5-jaarshistorie, of (als die ontbreken) de analistendoelkoers van Finnhub t.o.v. de koers. Zolang de screening dit cijfer levert is het verplicht: zonder opwaarts potentieel staat een aandeel niet in de lijst.">Potentieel<span class="q">?</span></th>'+
+      '<th title="Opwaarts potentieel in procent. Bron: DCF-upside van SecuritiesDB, verwacht rendement van Eulerpool, P/E-afwijking t.o.v. de eigen 5-jaarshistorie, of (als die ontbreken) de analistendoelkoers van Finnhub of Eulerpool t.o.v. de koers. Zolang de screening dit cijfer levert is het verplicht: zonder opwaarts potentieel staat een aandeel niet in de lijst.">Potentieel<span class="q">?</span></th>'+
       '<th title="Gemiddelde van het 1-3-dagen-signaal en het opwaartse potentieel - om hoog te staan moet het kortetermijnpotentieel \u00e9n het korte signaal sterk zijn.">1-3d score<span class="q">?</span></th>'+
       mixKop+'</tr>';
     body=rijen.map(function(r,i){
@@ -4356,7 +4402,7 @@ function renderAanbSub(){
     voet=bezitNote+'Rangschikking op 1-3 beursdagen: het gemiddelde van het 1-3-dagen-signaal (patroon, dagzet, Bollinger-z uit je eigen koersreeks) en het opwaartse potentieel. Het potentieel is verplicht - zonder dit cijfer geen plaats in deze lijst.'+
       (potAanwezig
         ?(potMissen>0?' '+potMissen+' van '+vrij.length+' kandidaten zonder opwaarts potentieel niet meegenomen (de doelkoers-probe dekt de top-30; Finnhub dekt vooral VS). ':'')
-        :' <b>Let op:</b> opwaarts potentieel ontbreekt in de screening-data (geen DCF van SecuritiesDB / verwacht rendement van Eulerpool); met een Finnhub-sleutel wordt de analistendoelkoers als bron beproefd. Als ook die ontbreekt, rangschikt deze lijst alleen op het 1-3d signaal.')+
+        :' <b>Let op:</b> opwaarts potentieel ontbreekt in de screening-data (geen DCF van SecuritiesDB / verwacht rendement van Eulerpool); met een Finnhub- of Eulerpool-sleutel wordt de analistendoelkoers als bron beproefd. Als ook die ontbreekt, rangschikt deze lijst alleen op het 1-3d signaal.')+
       ' Eerlijke noot: dit is geen daghandel-tool; alle data zijn dagelijkse slotkoersen.';
   }else{
     rijen=la.top;
