@@ -4210,10 +4210,17 @@ function opwaartsPotentieelScore(d){
 }
 var AANB_TARGET_CACHE={};
 var AANB_TARGET_GEPROBEERD=false;
+function finnhubSleutel(){
+  if(typeof MULTI_KEYS!=="undefined"&&MULTI_KEYS.finnhub)return MULTI_KEYS.finnhub;
+  if(typeof currentSource==="function"&&currentSource()==="finnhub"&&$('apikey')&&$('apikey').value.trim())
+    return $('apikey').value.trim();
+  return null;
+}
 function haalTargetUpside(sym,price){
   if(Object.prototype.hasOwnProperty.call(AANB_TARGET_CACHE,sym))return Promise.resolve(AANB_TARGET_CACHE[sym]);
-  if(typeof MULTI_KEYS==="undefined"||!MULTI_KEYS.finnhub||!price||!(price>0))return Promise.resolve(null);
-  return getJson(FINNHUB_BASE+"/stock/price-target?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(MULTI_KEYS.finnhub))
+  var key=finnhubSleutel();
+  if(!key||!price||!(price>0))return Promise.resolve(null);
+  return getJson(FINNHUB_BASE+"/stock/price-target?symbol="+encodeURIComponent(sym)+"&token="+encodeURIComponent(key))
     .then(function(r){
       var t=(r&&r.targetMean!=null)?+r.targetMean:null;
       var up=(t&&t>0)?+(((t-price)/price)*100).toFixed(1):null;
@@ -4312,8 +4319,9 @@ function renderAanbSub(){
     }).join("");
     voet=bezitNote+'Alleen de lange-horizon-profielen (Wrd., Kwal. en de Magic Formula) bepalen deze rangschikking; de profielscores lopen via dezelfde scoreketens als de screener. Bijv. <b>Wrd.</b> is null bij Europese aandelen zonder koersfeed - dan valt dat profiel weg uit het gemiddelde.';
   }else if(AANB_SUB==="kort"){
-    var potAanwezig=vrij.some(function(r){ return opwaartsPotentieelScore(r.d)!=null; });
-    if(!potAanwezig&&!AANB_TARGET_GEPROBEERD&&typeof MULTI_KEYS!=="undefined"&&MULTI_KEYS.finnhub){
+    var potAantal=vrij.filter(function(r){ return opwaartsPotentieelScore(r.d)!=null; }).length;
+    var potAanwezig=potAantal>0;
+    if(potAantal<5&&!AANB_TARGET_GEPROBEERD&&finnhubSleutel()){
       AANB_TARGET_GEPROBEERD=true;
       var topKand=vrij.filter(function(r){ return beursdagSignaalScore(r.d)!=null; })
         .sort(function(a,b){ return (beursdagSignaalScore(b.d)||0)-(beursdagSignaalScore(a.d)||0); })
