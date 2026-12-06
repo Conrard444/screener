@@ -928,6 +928,7 @@ details[open] > summary{margin-bottom:4px}
           <th data-k="bollZ" title="Bollinger-positie: slotkoers t.o.v. het 20-daagse gemiddelde in 2\u03c3-eenheden. Onder -1 = oververkocht, boven +1 = overrekocht - zelfde omkeerhypothese als RSI, maar uit eigen koersen. Relevante horizon: dagen tot enkele weken. Kandidaat-factor buiten de weging.">Boll<span class="q">?</span></th>
           <th data-k="nr4" title="NR4 (Crabel): de laatste handelsdag had het kleinste hoog-laag-bereik van de laatste 4 dagen - compressie die vaak aan een uitbraak voorafgaat, zonder richting. Relevante horizon: 1-3 beursdagen. Kandidaat-factor buiten de weging.">NR4<span class="q">?</span></th>
           <th data-k="rvol" title="Relatief volume: volume van de laatste dag t.o.v. het gemiddelde van de 20 dagen erv\u00f3\u00f3r. >2 = opvallende volumetoename, de volumekant van vroegtijdige uitbraak-detectie. Relevante horizon: 1-3 beursdagen. Kandidaat-factor buiten de weging.">R. Vol<span class="q">?</span></th>
+          <th data-k="kt" title="KT-score (kandidaat-composiet): \u00e9\u00e9n sorteerbare waarde die de beschikbare kortetermijn-signalen (patroon, Bollinger-omkeer, NR4-compressie, relatief volume en 12-1 trend) naar 0-100 mapt en middelt. Omkeerhypothese: oververkocht en met de trend mee = hoger. Minimaal 2 beschikbare factoren, anders geen uitspraak. Buiten de offici\u00eble weging: de onderliggende factoren worden individueel door de accuratessemeting getoetst.">KT<span class="q">?</span></th>
           <th data-k="dd" title="Daling vanaf de hoogste koers van de afgelopen 52 weken, in procent. Een diepe daling kan een overdreven (macro-gedreven) afstraffing zijn óf een terecht signaal. Het label eronder vergelijkt met het sectorgemiddelde: 'met sector mee' wijst op een brede (macro) beweging, 'eigen probleem?' betekent dat dit aandeel veel harder viel dan sectorgenoten — dan weet de markt mogelijk iets bedrijfsspecifieks.">V.a. top<span class="q">?</span></th>
           <th data-k="vol" title="Jaarlijkse koersvolatiliteit, berekend uit de dagelijkse koersbewegingen v&oacute;&oacute;r dit moment (dus niet over de houdperiode). In de accuratessemeting presteerde de laagst volatiele kwintiel duidelijk het best (correlatie -0,41 met overrendement): de laag-vol anomalie. Het label eronder vergelijkt met de mediaan van de getoonde set.">Volat.<span class="q">?</span></th>
           <th data-k="pe" title="Koers/winst-verhouding (Price/Earnings). Hoeveel je betaalt per euro winst. Lager = goedkoper gewaardeerd. Bv. 15 betekent: 15x de jaarwinst. Erg hoog kan duur of sterk groeiverwachting betekenen.">P/E<span class="q">?</span></th>
@@ -2908,7 +2909,7 @@ var COL_PRESETS={
   // (12-1 momentum, 1-maandsmomentum); beursdag = omkeer- en uitbraaksignalen die op 1-3 beursdagen
   // spelen (patronen, Bollinger, NR4, relatief volume). Dagelijkse slotkoersen, geen intraday.
   kortetermijn:["symbol","sector","price","chg","mom","mom121","bollZ","score"],
-  beursdag:   ["symbol","sector","price","chg","patroon","bollZ","nr4","rvol","score"],
+  beursdag:   ["symbol","sector","price","chg","patroon","bollZ","nr4","rvol","kt","score"],
   alles:     null
 };
 function applyColumnPreset(containerSel,presetKey){
@@ -4642,10 +4643,10 @@ function render(){
     var o=portfolioOverlapFor(d);
     return !o || o.level==="low"; // sectoroverlap mag blijven, echte dubbelingen niet
   });
-    var rows=source.map(function(d){var t=valueTrap(d);var gtW=VELD.groeiTempo.waarde(d);return Object.assign({},d,{_m:momentumScore(d),_v:valuationScore(d),_g:growthScore(d),_q:qualityScore(d),_s:totalScore(d),_c:compounderScore(d),_gc:gecombineerdeScore(d),_trap:t.level,_trapR:t.reason,_dek:dekkingAandeel(d),_tempo:(gtW?gtW.v:null)});});
+    var rows=source.map(function(d){var t=valueTrap(d);var gtW=VELD.groeiTempo.waarde(d);return Object.assign({},d,{_m:momentumScore(d),_v:valuationScore(d),_g:growthScore(d),_q:qualityScore(d),_s:totalScore(d),_c:compounderScore(d),_gc:gecombineerdeScore(d),_trap:t.level,_trapR:t.reason,_dek:dekkingAandeel(d),_tempo:(gtW?gtW.v:null),_kt:signalenScore(d)});});
   var volLijst=rows.map(function(d){return d.vol;}).filter(function(v){return v!=null;}).sort(function(a,b){return a-b;});
   var medVol=volLijst.length?volLijst[Math.floor(volLijst.length/2)]:null;
-  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",mom121:"mom121",patroon:"patroon",bollZ:"bollZ",nr4:"nr4",rvol:"rvol",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",revG:"revG",epsG:"epsG",upside:"upside",_opgehaald:"_opgehaald",tempo:"_tempo",qual:"_q",trap:"_trap",score:"_s",altmanZ:"altmanZ",piotroski:"piotroski",divYield:"divYield",mcap:"_mcap"};
+  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",mom121:"mom121",patroon:"patroon",bollZ:"bollZ",nr4:"nr4",rvol:"rvol",kt:"_kt",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",revG:"revG",epsG:"epsG",upside:"upside",_opgehaald:"_opgehaald",tempo:"_tempo",qual:"_q",trap:"_trap",score:"_s",altmanZ:"altmanZ",piotroski:"piotroski",divYield:"divYield",mcap:"_mcap"};
   var k=km[sortKey]||"_s";
   rows.sort(function(a,b){var x=a[k],y=b[k];if(typeof x==="string")return sortDir*x.localeCompare(y);if(x==null)x=-Infinity;if(y==null)y=-Infinity;return sortDir*(x-y);});
   marktbreedteBanner(rows);
@@ -4692,6 +4693,7 @@ function render(){
       (d.bollZ!=null?'<td class="num '+(d.bollZ<=-1?'pos':(d.bollZ>=1?'neg':''))+'" title="Slotkoers t.o.v. het 20-daagse gemiddelde in 2\u03c3-eenheden">'+d.bollZ+'</td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
       (d.nr4===1?'<td class="num"><span class="trap warn" title="Smalste dagbereik van de laatste 4 dagen: compressie v\u00f3\u00f3r een mogelijke uitbraak">NR4</span></td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
       (d.rvol!=null?'<td class="num '+(d.rvol>=2?'pos':'')+'">\u00d7'+d.rvol+'</td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
+      (d._kt!=null?'<td class="num" style="font-weight:600">'+d._kt+'</td>':'<td class="num" style="color:var(--muted)">\u2014</td>')+
       (function(){
         var v=d.dd!=null?signed(d.dd):'\u2014';
         var lbl='';
@@ -4781,7 +4783,7 @@ function verbergLegeKolommen(rows){
   var el=$('legeKolommenHint');
   var table=document.querySelector('#tab-screener table');
   if(!table||!el)return;
-  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",mom121:"mom121",patroon:"patroon",bollZ:"bollZ",nr4:"nr4",rvol:"rvol",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",divYield:"divYield",revG:"revG",epsG:"epsG",upside:"upside",tempo:"_tempo",qual:"_q",score:"_s",_opgehaald:"_opgehaald",trap:"_trap"};
+  var km={symbol:"symbol",isin:"isin",sector:"sector",price:"price",chg:"chg",mom:"mom1m",mom121:"mom121",patroon:"patroon",bollZ:"bollZ",nr4:"nr4",rvol:"rvol",kt:"_kt",dd:"dd",vol:"vol",pe:"pe",peg:"peg",pb:"pb",divYield:"divYield",revG:"revG",epsG:"epsG",upside:"upside",tempo:"_tempo",qual:"_q",score:"_s",_opgehaald:"_opgehaald",trap:"_trap"};
   var altijdZichtbaar={symbol:1,isin:1,sector:1,price:1,score:1,_opgehaald:1,trap:1};
   var verborgen=[];
   Array.prototype.forEach.call(table.querySelectorAll('thead th'),function(th,i){
@@ -7177,6 +7179,24 @@ function rvolScore(reeks){
   }
   if(tel<10||!(som>0))return null;
   return +(laatste/(som/tel)).toFixed(1);
+}
+
+// KT-score (kandidaat-composiet): \u00e9\u00e9n sorteerbare waarde voor de kortetermijn-signalen.
+// Elk beschikbaar signaal wordt naar 0-100 gemapt en gemiddeld - omkeerhypothese: Bollinger laag =
+// oververkocht = hoger; trend mee: 12-1 hoger = hoger; NR4-compressie en volumetoename krijgen
+// een bescheiden stijging want richtingloos. Minimaal 2 factoren, anders null (nooit verzinnen).
+// Kandidaat buiten de offici\u00eble weging (AGENTS.md regel 6): de onderliggende factoren worden
+// al individueel door de accuratessemeting getoetst; dit composiet volgt pas bij bewijs.
+function signalenScore(d){
+  if(!d)return null;
+  var delen=[];
+  if(d.patroon!=null)delen.push(d.patroon);
+  if(d.bollZ!=null)delen.push(clampScore(50-d.bollZ*20));
+  if(d.nr4===1)delen.push(60);
+  if(d.rvol!=null)delen.push(clampScore(50+(d.rvol-1)*10));
+  if(d.mom121!=null)delen.push(clampScore(norm(d.mom121,-25,50,false)));
+  if(delen.length<2)return null;
+  return clampScore(delen.reduce(function(s,v){return s+v;},0)/delen.length);
 }
 
 // signalen uit een reeks in \u00e9\u00e9n keer: teruggekeerd object wordt veld voor veld op de rij gezet

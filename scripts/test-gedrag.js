@@ -445,6 +445,20 @@ function main() {
       "kreeg " + ctx4.kolomIsLeeg([{ nr4: null }, { nr4: 0 }, {}], "nr4"));
     check("verbergLegeKolommen kan zonder tabel-DOM (guard, geen crash)",
       ctx4.verbergLegeKolommen([]) === undefined);
+    check("signalenScore: \u00e9\u00e9n factor is te weinig voor een uitspraak = null",
+      ctx4.signalenScore({ patroon: 75 }) === null && ctx4.signalenScore({ bollZ: -1.5 }) === null,
+      "kreeg " + ctx4.signalenScore({ patroon: 75 }));
+    check("signalenScore: bullish patroon + oververkocht Bollinger (nage rekend 78)",
+      ctx4.signalenScore({ patroon: 75, bollZ: -1.5 }) === 78,
+      "kreeg " + ctx4.signalenScore({ patroon: 75, bollZ: -1.5 }));
+    check("signalenScore: alle vijf de signalen mee (nage rekend 77)",
+      ctx4.signalenScore({ patroon: 75, bollZ: -1.5, nr4: 1, rvol: 3, mom121: 50 }) === 77,
+      "kreeg " + ctx4.signalenScore({ patroon: 75, bollZ: -1.5, nr4: 1, rvol: 3, mom121: 50 }));
+    check("signalenScore: extreme oververkooptheid klempt op 100, overrekocht drukt omlaag",
+      ctx4.signalenScore({ bollZ: -5, patroon: 100 }) === 100 && ctx4.signalenScore({ bollZ: 2.18, patroon: 50 }) === 28,
+      "kreeg " + ctx4.signalenScore({ bollZ: -5, patroon: 100 }));
+    check("kolomweergave 'beursdag' bevat de sorteerbare KT-kolom",
+      ctx4.COL_PRESETS.beursdag.indexOf("kt") > -1);
     check("kolomweergave 'kortetermijn' (swing) toont de trendfactoren, de beursdag-view de 1-3-dagsignalen",
       ctx4.COL_PRESETS.kortetermijn.indexOf("mom121") > -1 &&
       ctx4.COL_PRESETS.kortetermijn.indexOf("nr4") === -1 &&
