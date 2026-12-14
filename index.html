@@ -897,9 +897,9 @@ details[open] > summary{margin-bottom:4px}
       <span class="inline-lbl" style="color:var(--ink);font-weight:600">Weging<span id="wnote" style="color:var(--accent);font-weight:400"></span>:</span>
       <span class="wgrp"><span class="wlabel inline-lbl">Momentum <b id="wm-v">10</b>%</span><input type="range" id="wm" min="0" max="100" value="10"></span>
       <span class="wgrp"><span class="wlabel inline-lbl">Waardering <b id="wv-v">0</b>%</span><input type="range" id="wv" min="0" max="100" value="0"></span>
-      <span class="wgrp"><span class="wlabel inline-lbl">Groei <b id="wg-v">30</b>%</span><input type="range" id="wg" min="0" max="100" value="30"></span>
-      <span class="wgrp"><span class="wlabel inline-lbl">Kwaliteit <b id="wq-v">60</b>%</span><input type="range" id="wq" min="0" max="100" value="60"></span>
-      <button class="btn-ghost" id="wReset" title="Zet de weging terug op de standaardverdeling (10/0/30/60)"
+      <span class="wgrp"><span class="wlabel inline-lbl">Groei <b id="wg-v">15</b>%</span><input type="range" id="wg" min="0" max="100" value="15"></span>
+      <span class="wgrp"><span class="wlabel inline-lbl">Kwaliteit <b id="wq-v">75</b>%</span><input type="range" id="wq" min="0" max="100" value="75"></span>
+      <button class="btn-ghost" id="wReset" title="Zet de weging terug op de standaardverdeling (10/0/15/75)"
         style="height:26px;padding:0 10px;font-size:11px;margin-left:6px">herstel</button>
     </div>
   </div>
@@ -949,7 +949,7 @@ details[open] > summary{margin-bottom:4px}
   </div>
 
   <p class="legend">
-    <b>Werkwijze &mdash; onderbouwd door factoronderzoek.</b> De vier pijlers volgen de academisch best gedocumenteerde aandelenfactoren: <b>momentum</b> (recente winnaars presteren historisch vaker door; het sterkst onderbouwde effect, over 150 jaar en 46 landen), <b>waardering</b> (goedkoop t.o.v. fundamentals, sector-relatief berekend), <b>kwaliteit</b> (hoge winstgevendheid, gezonde marges, lage schulden &mdash; veerkrachtig in volatiele markten) en <b>groei</b>. Eerlijke noot: groei op zichzelf is de zwakst onderbouwde van de vier &mdash; snelgroeiende bedrijven leveren historisch g&eacute;&eacute;n premie, winstg&eacute;vende wel; daarom staat de standaardweging van groei laag en die van kwaliteit en momentum hoog.<br>
+    <b>Werkwijze &mdash; onderbouwd door factoronderzoek.</b> De vier pijlers volgen de academisch best gedocumenteerde aandelenfactoren: <b>momentum</b> (recente winnaars presteren historisch vaker door; het sterkst onderbouwde effect, over 150 jaar en 46 landen), <b>waardering</b> (goedkoop t.o.v. fundamentals, sector-relatief berekend), <b>kwaliteit</b> (hoge winstgevendheid, gezonde marges, lage schulden &mdash; veerkrachtig in volatiele markten) en <b>groei</b>. Eerlijke noot: groei op zichzelf is de zwakst onderbouwde van de vier &mdash; snelgroeiende bedrijven leveren historisch g&eacute;&eacute;n premie, winstg&eacute;vende wel; daarom weegt groei licht en kwaliteit verreweg het zwaarst &mdash; de weging (10/0/15/75) volgt de eigen accuratessemetingen: groei scoorde in drie opeenvolgende metingen (tot 14-12-2026) negatief op overrendement en is gehalveerd, kwaliteit was in 3 van 4 metingen de sterkste positieve factor.<br>
     <b>Herstel-modus (overdreven dalers):</b> zoekt aandelen die hard daalden vanaf hun 52-weeks top maar fundamenteel gezond bleven — score = 30% dalingsdiepte + 35% kwaliteit + 35% waardering, en de val-trap filtert terecht gestrafte aandelen weg. Het label bij de daling onderscheidt macro-brede dalingen ("met sector mee") van bedrijfsspecifieke ("eigen probleem?"). Eerlijke noot: onderzoek waarschuwt dat dalers op 6-12 maanden gemiddeld dóór dalen; herstel-effecten spelen vooral op jaren. Deze modus zoekt kwaliteit die goedkoop werd, geen bodem — die kan niemand timen.<br>
     <b>Val-trap weegt mee:</b> een rode <span class="trap danger">val-trap</span> kost 25% van de totaalscore, een oranje <span class="trap warn">let op</span> 10%.<br>
     <b>Broker-indicatie:</b> het label bij de ticker toont welke Belgische brokers dit waarschijnlijk aanbieden &mdash;
@@ -2124,7 +2124,11 @@ function qualityScore(d){
   if(d.roe==null&&d.margin==null&&d.de==null)return 40;
   return herschaal(Math.round(norm(d.roe,0,40,false)*0.4+norm(d.margin,0,30,false)*0.35+norm(d.de,0,2,true)*0.25), 3);
 }
-var AANDELEN_STANDAARD_WEGING={wm:0.10,wv:0.00,wg:0.30,wq:0.60};
+// 10/0/15/75 sinds 14-12-2026: groei was in drie opeenvolgende accuratessemetingen
+// (24-11, 1-12, 14-12-2026) negatief gecorreleerd met overrendement (laatste: -0,107),
+// kwaliteit in 3 van 4 metingen positief (laatste: +0,104). Vooraf vastgelegde
+// beslisregel: derde negatieve groei-meting = halveren, vrijgekomen gewicht naar kwaliteit.
+var AANDELEN_STANDAARD_WEGING={wm:0.10,wv:0.00,wg:0.15,wq:0.75};
 function weights(){
   // lange termijn: vaste weging op trage fundamenten, momentum laag
   if(isLong()) return Object.assign({},AANDELEN_STANDAARD_WEGING);
@@ -3914,7 +3918,7 @@ var AANBEVELING_PROFIELEN=[
   {naam:"Mom.", horizon:"kort", wm:40,wv:20,wg:20,wq:20, uitleg:"momentum-profiel: korte horizon, alle vier de factoren mee maar momentum zwaar"},
   {naam:"Wrd.", horizon:"lang", wm:10,wv:50,wg:10,wq:30, uitleg:"waarde-profiel: lange horizon, waardering zwaar"},
   {naam:"Gr.",  horizon:"kort", wm:20,wv:0,wg:50,wq:30, uitleg:"groei-profiel: korte horizon, groei zwaar"},
-  {naam:"Kwal.",horizon:"lang", wm:10,wv:0,wg:30,wq:60, uitleg:"kwaliteitsprofiel: lange horizon, de bewezen standaardweging"},
+  {naam:"Kwal.",horizon:"lang", wm:10,wv:0,wg:15,wq:75, uitleg:"kwaliteitsprofiel: lange horizon, de bewezen standaardweging"},
   {naam:"Greenblatt", horizon:"lang", speciaal:"greenblatt", uitleg:"Magic-Formula-profiel (Greenblatt 2005): rangsom van winstrendement (1/P/E, alleen P/E > 0) en kapitaalrendement (ROIC-WACC-spread uit SecuritiesDB, anders ROIC/ROE). Ranggewijs, zodat de schaalverschillen tussen ratio en spread niet mengen. Ontbreekt een van beide onderdelen, dan valt het profiel weg uit het gemiddelde - nooit invullen."}
 ];
 // Magic-Formula-profiel: geen weegregelaar-patroon maar een rangsom over de set zelf,
@@ -8639,7 +8643,7 @@ LS.get('winstVerrassing').then(function(r){
 // Weging terugzetten op de standaard. Op een aanraakscherm verschuift een regelaar
 // makkelijk per ongeluk; zonder herstelknop is de oorspronkelijke verdeling lastig terug
 // te vinden.
-var WEGING_STANDAARD={wm:10,wv:0,wg:30,wq:60};
+var WEGING_STANDAARD={wm:10,wv:0,wg:15,wq:75};
 var ETF_WEGING_STANDAARD={ewc:40,ewd:25,ewl:20,ewt:15};
 if($('ewReset'))$('ewReset').onclick=function(){
   Object.keys(ETF_WEGING_STANDAARD).forEach(function(k){
@@ -8660,7 +8664,7 @@ if($('wReset'))$('wReset').onclick=function(){
   if(typeof syncWeightUI==="function")syncWeightUI();
   if(CURRENT&&CURRENT.length)render();
   setStatus($('status'),null,false);
-  $('status').textContent="Weging teruggezet op de standaard (momentum 30, waardering 25, groei 15, kwaliteit 30).";
+  $('status').textContent="Weging teruggezet op de standaard (momentum 10, waardering 0, groei 15, kwaliteit 75).";
 };
 if($('pfSort'))$('pfSort').onchange=renderPortfolio;
 if($('pfWeergave'))$('pfWeergave').onchange=renderPortfolio;
@@ -9867,6 +9871,51 @@ function dividendHistorie(sym,key){
 // bewaard of hergebruikt: de herrekening gebeurt uitsluitend vanuit de kerndata.
 var LAATSTE_METING=null;
 var DIV_HIST={};
+var KOERS_HIST={};
+// ---- Koershistorie per symbool: vul ontbrekende volatiliteit retroactief aan ----
+// De meting van 14-12-2026 kende vol maar voor 830 van 1505 punten: de ergste verliezers
+// ontsnapten zo aan de volatiliteitskorting. Per uniek symbool zonder vol wordt hier
+// \u00e9\u00e9n keer de dagelijkse koershistorie opgehaald (EODHD of FMP, net als de
+// dividendhistorie) en wordt de trailing volatiliteit berekend over de bars tot en met
+// de opnamedatum - geen lookahead, alleen voltooiing van destijds ontbrekende kerndata.
+function koersHistorie(sym,key,vanaf){
+  var tot=new Date().toISOString().slice(0,10);
+  var van=vanaf instanceof Date?vanaf.toISOString().slice(0,10):String(vanaf||"").slice(0,10);
+  var sfx=sym.indexOf(".")>-1?sym:sym+".US";
+  var urls={
+    eodhd:EODHD_BASE+"/eod/"+encodeURIComponent(sfx)+"?api_token="+encodeURIComponent(key)+"&fmt=json&from="+van+"&to="+tot,
+    fmp:BASE+"/historical-price-full/"+encodeURIComponent(sym)+"?apikey="+encodeURIComponent(key)+"&from="+van+"&to="+tot
+  };
+  var pogingen=(key&&key===MULTI_KEYS.eodhd)?["eodhd"]:(key&&key===MULTI_KEYS.fmp)?["fmp"]:
+    (MULTI_KEYS.eodhd?["eodhd","fmp"]:(MULTI_KEYS.fmp?["fmp"]:["fmp","eodhd"]));
+  var idx=0;
+  function probeer(){
+    if(idx>=pogingen.length)return Promise.resolve(null);
+    var bron=pogingen[idx++];
+    return getJson(urls[bron]).then(function(d){
+      var rijen=Array.isArray(d)?d:(d&&d.data?d.data:(d&&d.historical?d.historical:[]));
+      var uit=[];
+      rijen.forEach(function(r){
+        if(!r||!r.date)return;
+        var c=(r.adjusted_close!=null?r.adjusted_close:(r.close!=null?r.close:null));
+        if(c==null||isNaN(+c)||+c<=0)return;
+        var t=Date.parse(String(r.date).slice(0,10)+"T00:00:00Z");
+        if(isNaN(t))return;
+        uit.push({t:t,c:+c});
+      });
+      uit.sort(function(a,b){ return a.t-b.t; });
+      return uit.length?uit:null;
+    }).catch(function(){ return probeer(); });
+  }
+  return probeer();
+}
+// trailing jaarcyclus-volatiliteit op een opnamedatum: alleen bars tot en met die datum,
+// laatste ~252, via dezelfde functie als de live route (\u00e9\u00e9n implementatie, geen drift)
+function volRetroactief(bars,snapMs){
+  if(!bars||!bars.length||!(snapMs>0))return null;
+  var reeks=bars.filter(function(b){ return b.t<=snapMs; }).slice(-252);
+  return volatiliteitUitReeks(reeks);
+}
 function meetAccuratesse(){
   var hasKey=(MULTI_KEYS.finnhub||MULTI_KEYS.fmp||MULTI_KEYS.eodhd)||($('apikey')&&$('apikey').value.trim());
   if(!hasKey){ tStat("Voor het meten zijn actuele koersen nodig \u2014 vul minstens \u00e9\u00e9n sleutel in bij Instellingen.",true); return; }
@@ -9891,12 +9940,29 @@ function meetAccuratesse(){
     prijzen=res.prijzen; mislukt=res.mislukt;
     if(!Object.keys(prijzen).length){ tStat("Geen actuele koersen ontvangen ("+mislukt+" mislukt). Controleer je sleutels bij Instellingen.",true); return; }
     var divLijst=Object.keys(prijzen);
+    var oudsteTs=Math.min.apply(null,oud.map(function(s){ return s.ts||Date.now(); }));
+    var histLijst=Object.keys(prijzen).filter(function(sym){
+      return oud.some(function(s){ return (s.items||[]).some(function(it){ return it.symbol===sym&&it.vol==null; }); });
+    });
+    var histTaken=histLijst.length?new Promise(function(oplossing){
+      tStat("Koersen binnen \u2014 koershistorie ophalen voor "+histLijst.length+" waarden zonder volatiliteit\u2026");
+      var histItems=histLijst.map(function(sym){
+        return {sym:sym,callsPer:1,haal:function(){
+          return koersHistorie(sym,key,new Date(oudsteTs-400*86400000)).then(function(bars){
+            if(bars)KOERS_HIST[sym]=bars;
+          });
+        }};
+      });
+      OPHAALPOOL.loop(histItems,{parallel:5,throttle:true,status:tStat}).then(oplossen,oplossen);
+    }):Promise.resolve();
     tStat("Koersen binnen \u2014 dividendhistorie ophalen voor "+divLijst.length+" waarden\u2026");
     var divItems=divLijst.map(function(sym){
       return {sym:sym,callsPer:1,haal:function(){ return dividendHistorie(sym,key); }};
     });
-    return OPHAALPOOL.loop(divItems,{parallel:5,throttle:true,status:tStat}).then(function(){
-      berekenEnToonAccuratesse(oud,prijzen);
+    return histTaken.then(function(){
+      return OPHAALPOOL.loop(divItems,{parallel:5,throttle:true,status:tStat}).then(function(){
+        berekenEnToonAccuratesse(oud,prijzen);
+      });
     });
   });
 }
@@ -9941,9 +10007,14 @@ function berekenEnToonAccuratesse(snaps,prices){
       var vSet=SCORESET,vPeers=PEERS,vSec=SECTOR_PEERS;
       SCORESET=herrekenSets[s.ts]||[it];
       PEERS=herrekenPeers[s.ts]||null; SECTOR_PEERS=herrekenSectorPeers[s.ts]||null;
-      var sc=totalScore(it),sm=momentumScore(it),sv=valuationScore(it),
-          sg=growthScore(it),sq=qualityScore(it);
-      var cComp=(typeof compounderScore==="function")?compounderScore(it):null;
+      var rit=it, volWasRetro=false;
+      if(it.vol==null&&KOERS_HIST[it.symbol]){
+        var av=volRetroactief(KOERS_HIST[it.symbol],s.ts||0);
+        if(av!=null){ rit=Object.assign({},it,{vol:av}); volWasRetro=true; }
+      }
+      var sc=totalScore(rit),sm=momentumScore(rit),sv=valuationScore(rit),
+          sg=growthScore(rit),sq=qualityScore(rit);
+      var cComp=(typeof compounderScore==="function")?compounderScore(rit):null;
       var sub=herrekenSub[s.ts]||{};
       var subLang=(sub.lang||{})[it.symbol], subKort=(sub.kort||{})[it.symbol];
       SCORESET=vSet; PEERS=vPeers; SECTOR_PEERS=vSec;
@@ -9952,12 +10023,12 @@ function berekenEnToonAccuratesse(snaps,prices){
         sym:it.symbol,holdD:+leeftijdDagen.toFixed(0),
         herrekend:hr.niveau,snapTs:s.ts,sector:it.sector||null,mcap:it._mcap!=null?it._mcap:null,
         divYield:it.divYield,koersDeel:+koersRendement.toFixed(1),divDeel:+dividendDeel.toFixed(2),divBronMet:divBronMet,
-        trap:(typeof valueTrap==="function"&&it.pe!=null)?valueTrap(it).level:null,volledig:hr.factoren,
+        trap:(typeof valueTrap==="function"&&it.pe!=null)?valueTrap(rit).level:null,volledig:hr.factoren,
         pe:it.pe,pb:it.pb,peg:it.peg,roe:it.roe,revG:it.revG,epsG:it.epsG,aaqs:it.aaqs,
         piotroski:it.piotroski,altmanZ:it.altmanZ,
         verrassing:it.verrassing,verrassingConsistentie:it.verrassingConsistentie,
-        vol:it.vol,maxTerugval:it.maxTerugval,uitgifte:it.uitgifte,
-        volScore:volScore(it),
+        vol:rit.vol,maxTerugval:it.maxTerugval,uitgifte:it.uitgifte,
+        volScore:volScore(rit),volRetro:volWasRetro,
         ramingSpreiding:it.ramingSpreiding,bijstelling:it.bijstelling});
     });
   });
@@ -10071,7 +10142,12 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet,cLang,cKort
   r.push("  weging bij meting: momentum "+Math.round(w.wm*100)+
     ", waardering "+Math.round(w.wv*100)+", groei "+Math.round(w.wg*100)+
     ", kwaliteit "+Math.round(w.wq*100)+
-    " \u2014 daarna valstrik-korting (10% of 25%) op dat gewogen cijfer");
+    " \u2014 daarna volatiliteitskorting (max 20% boven 30% jaarvolatiliteit) "+
+    "en valstrik-korting (10% of 25%) op dat gewogen cijfer");
+  var volPunten=pairs.filter(function(p){ return p.vol!=null&&!isNaN(p.vol); }).length;
+  var volRetro=pairs.filter(function(p){ return p.volRetro; }).length;
+  r.push("  volatiliteit bekend voor "+volPunten+" van "+pairs.length+" punten"+
+    (volRetro?" ("+volRetro+" retroactief uit de koershistorie, trailing op de opnamedatum)":""));
   r.push("");
   r.push("UITKOMSTEN");
   r.push("  correlatie totaalscore met rendement: "+cTot.toFixed(3)+" (Pearson, n="+pairs.length+")");

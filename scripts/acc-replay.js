@@ -464,7 +464,7 @@ function zelftest() {
   var voorbeeld = [
     "MEETOPZET",
     "  meetperiode: 120 dagen (oudste momentopname)",
-    "  weging bij meting: momentum 10, waardering 0, groei 30, kwaliteit 60",
+    "  weging bij meting: momentum 10, waardering 0, groei 15, kwaliteit 75",
     "  sym; score; mom; waard; groei; kwal; rend%; overrend%; dagen; sector; P/E; K/B; PEG; ROE; omzetgr; winstgr; Piotroski; AltmanZ; divYld%; valstrik",
     "  AAA; 80; 50; 60; 70; 90; 5.0; 1.0; 40; Technologie; 20; 3; 1; 20; 10; 12; 7; 3; ; 0",
     "  AAA; 79; 45; 60; 70; 90; -2.0; -3.0; 20; Technologie; 20; 3; 1; 20; 10; 12; 7; 3; ; 0",

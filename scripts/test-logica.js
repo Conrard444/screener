@@ -18,8 +18,8 @@ var check = teller.check;
 
 var h = maakSandbox({});
 var C = h.ctx;
-// echte standaardweging uit de HTML (10/0/30/60); de stub zet sliderwaarden niet
-h.el("wm").value = "10"; h.el("wv").value = "0"; h.el("wg").value = "30"; h.el("wq").value = "60";
+// echte standaardweging uit de HTML (10/0/15/75); de stub zet sliderwaarden niet
+h.el("wm").value = "10"; h.el("wv").value = "0"; h.el("wg").value = "15"; h.el("wq").value = "75";
 
 var inBereik = function (v) { return v != null && !isNaN(v) && v >= 0 && v <= 100; };
 var T = function (d) { return C.totalScore(d); };
@@ -55,6 +55,33 @@ check("totalScore: zelfde cijfers, hogere volatiliteit = lagere score",
 check("totalScore: zonder volatiliteit geen straf t.o.v. lage volatiliteit",
   T({ pe: 20, revG: 5, epsG: 5, roe: 15, margin: 10, de: 0.5, chg: 1, mom1m: 2 })
     === T({ pe: 20, revG: 5, epsG: 5, roe: 15, margin: 10, de: 0.5, chg: 1, mom1m: 2, vol: 15 }));
+
+// ---------------- A2c. Retroactieve volatiliteit uit de koershistorie (meting-dekking)
+console.log("\nA2c. Retroactieve volatiliteit");
+var maakBars = function (n, startMs, dagRend) {
+  var b = [];
+  for (var i = 0; i < n; i++) b.push({ t: startMs + i * 86400000, c: 100 * Math.pow(1 + dagRend, i) });
+  return b;
+};
+var VR = C.volRetroactief;
+var barsLang = maakBars(400, Date.now() - 400 * 86400000, 0.002);
+check("volRetroactief: voldoende bars t\u00f2t de opnamedatum geeft een waarde",
+  VR(barsLang, Date.now()) != null && !isNaN(VR(barsLang, Date.now())));
+check("volRetroactief: geen bars na de opnamedatum gebruiken (lookout-verbod)",
+  VR(barsLang, barsLang[60].t) === VR(barsLang.slice(0, 61), barsLang[60].t) && VR(barsLang, barsLang[60].t) != null,
+  "werd " + VR(barsLang, barsLang[60].t));
+check("volRetroactief: te weinig bars v\u00f3\u00f3r de opnamedatum = null",
+  VR(barsLang, barsLang[30].t) === null,
+  "werd " + VR(barsLang, barsLang[30].t));
+check("volRetroactief: zonder bars of zonder datum = null", VR(null, Date.now()) === null && VR(barsLang, 0) === null);
+var barsZigzag = (function () {
+  var b = [], c = 100;
+  for (var i = 0; i < 300; i++) { b.push({ t: Date.now() - (300 - i) * 86400000, c: c }); c = c * (i % 2 ? 1.02 : 0.98); }
+  return b;
+})();
+check("volRetroactief: dagrendementen van \u00b12% annualiseren naar \u00b1 32% jaarvolatiliteit",
+  Math.abs(VR(barsZigzag, Date.now()) - 31.7) < 1,
+  "werd " + VR(barsZigzag, Date.now()));
 
 // ---------------- A3. Groei-tempo: tastbare groeisnelheid (verdubbelingstijd van de winst)
 console.log("\nA3. Groei-tempo");
@@ -97,12 +124,12 @@ check("weights() met wv=0 geeft wv=0", w1.wv === 0, JSON.stringify(w1));
 h.el("wm").value = "0"; h.el("wv").value = "0"; h.el("wg").value = "0"; h.el("wq").value = "0";
 var w2 = C.weights();
 check("weights() met alles 0 bevat geen NaN", !isNaN(w2.wm) && !isNaN(w2.wv) && !isNaN(w2.wg) && !isNaN(w2.wq), JSON.stringify(w2));
-check("weights() met alles 0 valt terug op de standaardweging", Math.abs(w2.wm - 0.10) < 1e-9 && Math.abs(w2.wg - 0.30) < 1e-9 && Math.abs(w2.wq - 0.60) < 1e-9, JSON.stringify(w2));
+check("weights() met alles 0 valt terug op de standaardweging (10/0/15/75)", Math.abs(w2.wm - 0.10) < 1e-9 && Math.abs(w2.wg - 0.15) < 1e-9 && Math.abs(w2.wq - 0.75) < 1e-9, JSON.stringify(w2));
 check("totalScore bij wegingen alle 0 is geen NaN", inBereik(T(leeg)), "werd " + T(leeg));
 
 h.el("wm").value = ""; h.el("wv").value = ""; h.el("wg").value = ""; h.el("wq").value = "";
 var wLeeg = C.weights();
-check("weights() met lege velden valt terug op de standaardweging", Math.abs(wLeeg.wq - 0.60) < 1e-9, JSON.stringify(wLeeg));
+check("weights() met lege velden valt terug op de standaardweging", Math.abs(wLeeg.wq - 0.75) < 1e-9, JSON.stringify(wLeeg));
 
 h.el("wm").value = "25"; h.el("wv").value = "25"; h.el("wg").value = "25"; h.el("wq").value = "25";
 
