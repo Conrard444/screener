@@ -5164,7 +5164,11 @@ var RUN_FIELDS=['symbol','name','isin','market','sector','price','chg','mom1m','
   'revG','epsG','roe','margin','de','piotroski','altmanZ','altmanZone','beneishFlag','beneishM','montierC','roicSpread',
   'peVsHist','aaqs','roce','profitContinuity','expectedReturn','upside','fairValue','fairLow','fairHigh','mom121','patroon','patroonNaam','bollZ','nr4','rvol',
   'impliedGrowth','upsideSource','vol','ter','aum','holdings','top10','yield','trackingIndex',
-  'isLeveraged','isInverse','_mcap','_src'];
+  'isLeveraged','isInverse','_mcap','_src',
+  // ETF-velden: zonder deze raken kolommen (geweg. P/E, Sharpe, max. drawdown, \u0394 dag,
+  // opgehaald, etc.) leeg zodra een bewaarde vergelijking opnieuw geladen wordt
+  'weightedPe','sharpe','maxDd','hhi','chg','nav','domicile','assetClass','etfCompany',
+  'queriedAs','altTickers','dividendYield','longName','return5Y','return3Y','inceptionDate','_opgehaald'];
 function slimRun(data){
   return (data||[]).map(function(d){
     var o={};
@@ -6898,14 +6902,19 @@ function fetchEtfEulerpool(identifier,token){
       }
       // als er een ISIN werd opgevraagd, toon dan het leesbare beurssymbool in de tabel
       var display = /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(identifier) ? (d.symbol||identifier) : identifier;
-      return {
+      var basis={
         symbol:display, queriedAs:identifier, name:d.name||identifier,
         isin:d.isin||null,
         aum: d.aum!=null ? +(d.aum/1e9).toFixed(1) : null,      // naar miljarden
-        ter: d.expenseRatio!=null ? +(+d.expenseRatio).toFixed(2) : null,
+        // Eulerpool levert expenseRatio als fractie (0.0022 = 0,22%); waarde <1 is dus een fractie
+        ter: d.expenseRatio!=null ? +((+d.expenseRatio<1?+d.expenseRatio*100:+d.expenseRatio)).toFixed(2) : null,
         holdings: holdings,
-        top10:null,                                             // niet in dit endpoint
-        yield: d.dividendYield!=null ? +(+d.dividendYield).toFixed(1) : null,
+        top10:null,                                             // komt uit de holdings-call hieronder
+        // dividendYield komt als fractie (0.014 = 1,4%); <1 (maar >0) is dus een fractie
+        yield: (function(){ var y=(d.dividendYield!=null?+d.dividendYield:(d.yield!=null?+d.yield:(d.distributionYield!=null?+d.distributionYield:null)));
+          if(y==null||isNaN(y))return null;
+          if(y>0&&y<1)y=y*100;
+          return +y.toFixed(1); })(),
         chg:null,
         nav: d.nav!=null ? +(+d.nav).toFixed(2) : null,
         // de intrinsieke waarde is de bruikbare koers voor een fonds; onder 'price' zetten
@@ -6921,6 +6930,31 @@ function fetchEtfEulerpool(identifier,token){
         altTickers: alt,
         _src:"eulerpool"
       };
+      // holdings-list (1 call): aantal posities + top-10-concentratie
+      var holdingsP=(d.isin)
+        ? getJson(EULER_BASE+"/etf/holdings/"+encodeURIComponent(d.isin)+"?token="+encodeURIComponent(token))
+            .then(function(r){
+              var hl=Array.isArray(r)?r:(r&&r.data)||(r&&r.holdings)||[];
+              if(!hl||!hl.length)return;
+              basis.holdings=basis.holdings!=null?basis.holdings:hl.length;
+              var top=hl.slice(0,10).reduce(function(s,x){
+                var w=+(x.percent!=null?x.percent:(x.weight!=null?x.weight:(x.allocation!=null?x.allocation:0)));
+                return s+(isNaN(w)?0:w);
+              },0);
+              if(top>0)basis.top10=+top.toFixed(1);
+            })
+            .catch(function(){ /* holdings fehlen mag de rest niet blokkeren */ })
+        : Promise.resolve();
+      // koersreeks (alleen als charting aan staat): dagzet + volatiliteit
+      var chartP=(d.isin&&typeof EULER_CHARTING!=="undefined"&&EULER_CHARTING&&typeof fetchOhlcvEuler==="function")
+        ? fetchOhlcvEuler(d.isin,token).then(function(k){
+            if(!k)return;
+            if(k.chg!=null)basis.chg=k.chg;
+            if(k.price!=null)basis.price=k.price;
+            if(k.vol!=null)basis.vol=k.vol;
+          }).catch(function(){})
+        : Promise.resolve();
+      return Promise.all([holdingsP,chartP]).then(function(){ return basis; });
     });
 }
 
@@ -7533,6 +7567,7 @@ function runEtf(){
       setStatus(st,"\u26a0\ufe0f Geen ETF-data ontvangen voor: "+failed.join(", ")+". VS-fondsen lopen via SecuritiesDB; voor Europese fondsen is een Eulerpool-sleutel nodig (zie Instellingen).",true);
       ETF_CURRENT=[]; renderEtf(); return;
     }
+    all.forEach(function(d){ d._opgehaald=Date.now(); });
     ETF_CURRENT=all;
     archiefBewaar('etfs', all);
     archiefTellerBijwerken();
