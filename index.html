@@ -9960,21 +9960,27 @@ var KOERS_HIST={};
 // \u00e9\u00e9n keer de dagelijkse koershistorie opgehaald (EODHD of FMP, net als de
 // dividendhistorie) en wordt de trailing volatiliteit berekend over de bars tot en met
 // de opnamedatum - geen lookahead, alleen voltooiing van destijds ontbrekende kerndata.
-function koersHistorie(sym,key,vanaf){
+function koersHistorie(sym,vanaf){
   var tot=new Date().toISOString().slice(0,10);
   var van=vanaf instanceof Date?vanaf.toISOString().slice(0,10):String(vanaf||"").slice(0,10);
   var sfx=sym.indexOf(".")>-1?sym:sym+".US";
-  var urls={
-    eodhd:EODHD_BASE+"/eod/"+encodeURIComponent(sfx)+"?api_token="+encodeURIComponent(key)+"&fmt=json&from="+van+"&to="+tot,
-    fmp:BASE+"/historical-price-full/"+encodeURIComponent(sym)+"?apikey="+encodeURIComponent(key)+"&from="+van+"&to="+tot
+  // per bron z'n \u00e9\u00e9gen sleutel: het token van bron A stuur je niet naar bron B.
+  // Zonder EODHD- of FMP-sleutel is er geen geschikte historie-bron (Finnhub candles
+  // is premium) - dan meteen null, anders vuren we per symbool twee gegarandeerd
+  // falende calls af met een verkeerd token.
+  var pogingen=MULTI_KEYS.eodhd?[{bron:"eodhd",key:MULTI_KEYS.eodhd}]:[];
+  if(MULTI_KEYS.fmp)pogingen.push({bron:"fmp",key:MULTI_KEYS.fmp});
+  if(!pogingen.length)return Promise.resolve(null);
+  var urls=function(bron,key){
+    return bron==="eodhd"
+      ? EODHD_BASE+"/eod/"+encodeURIComponent(sfx)+"?api_token="+encodeURIComponent(key)+"&fmt=json&from="+van+"&to="+tot
+      : BASE+"/historical-price-full/"+encodeURIComponent(sym)+"?apikey="+encodeURIComponent(key)+"&from="+van+"&to="+tot;
   };
-  var pogingen=(key&&key===MULTI_KEYS.eodhd)?["eodhd"]:(key&&key===MULTI_KEYS.fmp)?["fmp"]:
-    (MULTI_KEYS.eodhd?["eodhd","fmp"]:(MULTI_KEYS.fmp?["fmp"]:["fmp","eodhd"]));
   var idx=0;
   function probeer(){
     if(idx>=pogingen.length)return Promise.resolve(null);
-    var bron=pogingen[idx++];
-    return getJson(urls[bron]).then(function(d){
+    var pog=pogingen[idx++];
+    return getJson(urls(pog.bron,pog.key)).then(function(d){
       var rijen=Array.isArray(d)?d:(d&&d.data?d.data:(d&&d.historical?d.historical:[]));
       var uit=[];
       rijen.forEach(function(r){
@@ -10016,8 +10022,13 @@ function meetAccuratesse(){
   tStat("Actuele koersen ophalen voor "+symList.length+" waarden\u2026");
   var prijzen={},mislukt=0;
   var key=(MULTI_KEYS.finnhub||MULTI_KEYS.fmp||MULTI_KEYS.eodhd||($('apikey')?$('apikey').value.trim():null));
+  // koersen via de per-symbool bronkeuze (quoteOnlyCached): het oude quoteOnly(sym,key)
+  // stuurde de eerst-beschikbare sleutel naar de bron die in het verborgen source-veld
+  // stond (vast "finnhub") - met alleen een EODHD- of FMP-sleutel faalden daardoor
+  // \u00e1lle koersen en was de meting leeg. quoteOnlyCached kiest per symbool de juiste
+  // bron+sleutel, en dekt via EODHD ook EU-tickers (suffix) die Finnhub niet noteert.
   getrottleKoersen(symList,function(sym){
-    return quoteOnly(sym,key).then(function(q){ return (q&&q.price!=null)?q.price:null; });
+    return quoteOnlyCached(sym).then(function(q){ return (q&&q.price!=null)?q.price:null; });
   },tStat).then(function(res){
     prijzen=res.prijzen; mislukt=res.mislukt;
     if(!Object.keys(prijzen).length){ tStat("Geen actuele koersen ontvangen ("+mislukt+" mislukt). Controleer je sleutels bij Instellingen.",true); return; }
@@ -10030,7 +10041,7 @@ function meetAccuratesse(){
       tStat("Koersen binnen \u2014 koershistorie ophalen voor "+histLijst.length+" waarden zonder volatiliteit\u2026");
       var histItems=histLijst.map(function(sym){
         return {sym:sym,callsPer:1,haal:function(){
-          return koersHistorie(sym,key,new Date(oudsteTs-400*86400000)).then(function(bars){
+          return koersHistorie(sym,new Date(oudsteTs-400*86400000)).then(function(bars){
             if(bars)KOERS_HIST[sym]=bars;
           });
         }};
@@ -10222,14 +10233,18 @@ function bouwAnalyseRapport(pairs,snaps,cTot,cM,cV,cG,cQ,hiRet,loRet,cLang,cKort
   r.push("MEETOPZET");
   r.push("  datapunten: "+pairs.length+" (aandeel-momentopname combinaties)");
   r.push("  unieke effecten: "+uniek+" \u2014 de rest zijn herhaalde metingen");
-  var scoresAlle=pairs.map(function(p){ return p.score; });
-  var laagste=Math.min.apply(null,scoresAlle),hoogste=Math.max.apply(null,scoresAlle);
+  // null-scores (geen eerlijke score mogelijk) wegfilteren v\u00f3\u00f3r min/max: anders
+  // wordt null naar 0 gedwongen en meldt het rapport ten onrechte "bereik 0 tot X"
+  var scoresAlle=pairs.filter(function(p){ return p.score!=null&&!isNaN(p.score); }).map(function(p){ return p.score; });
+  var laagste=scoresAlle.length?Math.min.apply(null,scoresAlle):null,
+      hoogste=scoresAlle.length?Math.max.apply(null,scoresAlle):null;
   var telHer={volledig:0,gedeeltelijk:0,geen:0};
   pairs.forEach(function(p){ if(p.herrekend)telHer[p.herrekend]=(telHer[p.herrekend]||0)+1; });
   r.push("  herrekend uit kerngegevens: "+telHer.volledig+" volledig, "+
     telHer.gedeeltelijk+" gedeeltelijk, "+telHer.geen+" niet (oude opnamen zonder ruwe cijfers)");
-  r.push("  scorebereik in de meting: "+laagste+" tot "+hoogste+
-    (laagste>45?"  (LET OP: vooral hoger scorende posities \u2014 bereikbeperking)":""));
+  r.push("  scorebereik in de meting: "+
+    (laagste!=null?laagste+" tot "+hoogste+" ("+scoresAlle.length+" herrekende scores)":"onbekend - geen enkel punt had een herrekende score")+
+    (laagste!=null&&laagste>45?"  (LET OP: vooral hoger scorende posities \u2014 bereikbeperking)":""));
   var snapsGebruikt={};
   pairs.forEach(function(p){ snapsGebruikt[p.snapTs]=1; });
   var snapsInMeting=Object.keys(snapsGebruikt).length;
