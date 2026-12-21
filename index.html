@@ -438,19 +438,47 @@ var OPHAALPOOL={
     var nu=Date.now();
     for(var c=0;c<callsPer;c++)this.stempels.push(nu);
   },
+  // Eén gedeelde afteller op de wandklok. Vroeger startte elke van de vijf parallelle
+  // workers z'n eigen teller die allen naar hetzelfde statusregel schreven, en schoof de
+  // limietgrens op bij elk voltooid item: het getal sprong kriskras door elkaar
+  // (37s, 12s, 44s...) - de 'hapert'-ervaring tijdens de meting. Alleersnijdende
+  // remmers wachten op dezelfde snelheidsgrens, dus er is maar één ding af te tellen.
+  // De resterende tijd komt uit de wandklok (niet uit een eigen aftelvariabele), zodat
+  // een late tick nooit een getal overslaat.
   aftellen:function(seconds,reason,meld){
+    var self=this;
     seconds=Math.max(1,Math.min(65,Math.round(seconds)));
-    return new Promise(function(resolve){
-      var left=seconds,klaar=false;
-      function stop(){ if(!klaar){klaar=true;resolve();} }
-      setTimeout(stop,(seconds+2)*1000);
-      function tick(){
-        if(klaar)return;
-        if(left<=0){stop();return;}
-        if(meld)meld("\u23f3 "+reason+" \u2014 nog "+left+"s (dit telt niet mee in je API-verbruik)");
-        left--;setTimeout(tick,1000);
+    var start=Date.now();
+    var hardStop=start+(seconds+2)*1000;   // harde vangnet-stop, zelfde marge als voorheen
+    var grens=start+seconds*1000;
+    if(self._grens&&self._grens>grens)grens=self._grens;   // aansluiten bij een lopende wacht
+    self._grens=Math.max(self._grens||0,grens);
+    if(meld){ self._meldLaatste=meld; }
+    if(reason){ self._redenLaatste=reason; }
+    if(!self._tikker){
+      function tik(){
+        var g=self._grens;
+        if(!g||g<=Date.now()){
+          if(self._tikker){clearInterval(self._tikker);self._tikker=null;}
+          self._grens=null;
+          self._vorigeRest=null;   // volgende wachtserie start weer vanaf z'n eigen top
+          return;
+        }
+        var rest=Math.ceil((g-Date.now())/1000);
+        // verlengt een late deelnemer de grens, dan telt de weergave nooit omhoog:
+        // de vloer houdt het laatst getoonde getal aan tot de nieuwe grens eronder komt
+        if(self._vorigeRest!=null&&rest>self._vorigeRest)rest=self._vorigeRest;
+        self._vorigeRest=rest;
+        var m=self._meldLaatste,r=self._redenLaatste;
+        if(m&&rest>0)m("\u23f3 "+(r||"wachten")+" \u2014 nog "+rest+"s (dit telt niet mee in je API-verbruik)");
       }
-      tick();
+      tik();
+      self._tikker=setInterval(tik,1000);
+    }
+    return new Promise(function(resolve){
+      var klaar=false;
+      function stop(){ if(!klaar){klaar=true;resolve();} }
+      setTimeout(stop,Math.max(0,Math.min(hardStop,grens)-Date.now()));
     });
   },
   // items: [{sym:String, callsPer:Number, haal:Function->Promise}]
