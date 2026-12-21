@@ -10002,20 +10002,42 @@ function meetAccuratesse(){
   });
 }
 function berekenEnToonAccuratesse(snaps,prices){
+  // Herrekenen is het zwaarste werk van de hele tool (per momentopname worden alle
+  // deelscores \u00e9n de aanbevelingsprofielen over alle items herberekend). In \u00e9\u00e9n
+  // synchrone lus bevriest de UI dan seconden; daarom per momentopname een stap met
+  // een yield ertussen: de statusbalk toont voortgang en de pagina blijft reageren.
   var herrekenSets={},herrekenPeers={},herrekenSectorPeers={},herrekenSub={};
-  snaps.forEach(function(s){
-    var bruikbaar=(s.items||[]).filter(function(it){ return herrekenbaarheid(it).niveau!=="geen"; });
-    if(bruikbaar.length<3)return;
-    var vSet=SCORESET,vPeers=PEERS,vSec=SECTOR_PEERS;
-    buildPeers(bruikbaar);
-    herrekenSets[s.ts]=bruikbaar;
-    herrekenPeers[s.ts]=PEERS; herrekenSectorPeers[s.ts]=SECTOR_PEERS;
-    SCORESET=vSet; PEERS=vPeers; SECTOR_PEERS=vSec;
-    herrekenSub[s.ts]=aanbevelingSubKaarten(bruikbaar);
-  });
   var pairs=[];
-  snaps.forEach(function(s){
-    (s.items||[]).forEach(function(it){
+  var idx=0;
+  function herrekenStap(){
+    if(idx>=snaps.length)return Promise.resolve();
+    var s=snaps[idx++];
+    tStat("Kerndata herrekenen: momentopname "+idx+" van "+snaps.length+"\u2026");
+    var bruikbaar=(s.items||[]).filter(function(it){ return herrekenbaarheid(it).niveau!=="geen"; });
+    if(bruikbaar.length>=3){
+      var vSet=SCORESET,vPeers=PEERS,vSec=SECTOR_PEERS;
+      buildPeers(bruikbaar);
+      herrekenSets[s.ts]=bruikbaar;
+      herrekenPeers[s.ts]=PEERS; herrekenSectorPeers[s.ts]=SECTOR_PEERS;
+      SCORESET=vSet; PEERS=vPeers; SECTOR_PEERS=vSec;
+      herrekenSub[s.ts]=aanbevelingSubKaarten(bruikbaar);
+    }
+    return new Promise(function(op){ setTimeout(op,0); }).then(herrekenStap);
+  }
+  function koppelStap(){
+    if(idx>=snaps.length)return Promise.resolve();
+    var s=snaps[idx++];
+    tStat("Scores en rendementen koppelen: momentopname "+idx+" van "+snaps.length+"\u2026");
+    koppelSnapshot(s,prices,pairs,herrekenSets,herrekenPeers,herrekenSectorPeers,herrekenSub);
+    return new Promise(function(op){ setTimeout(op,0); }).then(koppelStap);
+  }
+  return herrekenStap().then(function(){ idx=0; return koppelStap(); }).then(function(){
+  toonAccuratesse(pairs,snaps);
+  });
+}
+// per momentopname: werkelijk rendement (koers + dividend) plus de herrekende scores
+function koppelSnapshot(s,prices,pairs,herrekenSets,herrekenPeers,herrekenSectorPeers,herrekenSub){
+  (s.items||[]).forEach(function(it){
       if(prices[it.symbol]==null||it.price==null||it.price<=0)return;
       var leeftijdDagen=(Date.now()-(s.ts||0))/86400000;
       if(leeftijdDagen<2)return;
@@ -10065,8 +10087,11 @@ function berekenEnToonAccuratesse(snaps,prices){
         vol:rit.vol,maxTerugval:it.maxTerugval,uitgifte:it.uitgifte,
         volScore:volScore(rit),volRetro:volWasRetro,
         ramingSpreiding:it.ramingSpreiding,bijstelling:it.bijstelling});
-    });
   });
+}
+// het eindwerk (mediaans, correlaties, KPI's, grafieken en het meetrapport) pas
+// wanneer alle datapunten staan - elk onderdeel is afzonderlijk licht genoeg
+function toonAccuratesse(pairs,snaps){
   var perSnap={};
   pairs.forEach(function(p){ (perSnap[p.snapTs]=perSnap[p.snapTs]||[]).push(p.ret); });
   Object.keys(perSnap).forEach(function(ts){
