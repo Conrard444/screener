@@ -825,6 +825,7 @@ details[open] > summary{margin-bottom:4px}
       <button class="btn-ghost" id="csv" title="Download de huidige tabel als CSV-bestand (voor Excel of eigen analyse)">CSV</button>
       <button class="btn-ghost" id="loadLast" style="margin-left:auto" title="Toon de laatst opgehaalde screening opnieuw, zonder API-calls te verbruiken" aria-label="Toon laatste screening">Laatste tonen</button>
       <button class="btn-go" id="run" aria-label="Voer screening uit">Screenen</button>
+      <button class="btn-ghost" id="runAlles" title="Screent beide horizonnen na elkaar (kort, dan lang) en legt na elke afronding automatisch een momentopname vast in het Tracking-tabblad. Handig om de accuratessemeting per horizon te voeden.\u00d3\u00e9n momentopname per horizon; mislukt een screening, dan wordt die overgeslagen zonder dubbele opnames.">Screenen + vastleggen</button>
       <!-- verborgen velden: behouden voor compatibiliteit met bestaande logica -->
       <select id="source" class="verborgen"><option value="finnhub" selected>finnhub</option><option value="fmp">fmp</option><option value="eodhd">eodhd</option></select>
       <input type="password" id="apikey" class="verborgen" autocomplete="off">
@@ -5969,7 +5970,9 @@ function runQueue(symbols,callsPer,fetchFn,label){
     stage1=Promise.resolve(universe);
   }
 
-  stage1.then(function(symbols){
+  // de hele keten teruggeven zodat een keten-opdracht (bv. alle horizonnen na
+  // elkaar screenen en vastleggen) weet wanneer de screening klaar is
+  return stage1.then(function(symbols){
     if(state.dayLimit)return [];
     // cache eerst inlezen (browser + cloud) voordat de keten calls gaat doen;
     // cache-hits kosten geen calls en geen wachttijd
@@ -6133,6 +6136,50 @@ function runQueue(symbols,callsPer,fetchFn,label){
 }
 
 $('run').onclick=run;
+// ---- Alle horizonnen na elkaar: screenen \u2192 vastleggen \u2192 volgende horizon ----
+// Per horizon \u00e9\u00e9n screening en \u00e9\u00e9n momentopname (kerndata zonder scores, dus later
+// per horizon te herreken en te toetsen). Bewaking tegen dubbele opnames: alleen
+// vastleggen als de run ook werkelijk nieuwe data opleverde (vers _opgehaald-
+// tijdstempel). Mislukt of breekt een screening vroeg af (limiet, geen sleutel), dan
+// staat CURRENT mogelijk nog vol met de vorige horizon - zonder bewaking zou je
+// dezelfde kerndata dan tweemaal vastleggen onder een andere horizon.
+function runAllesHorizonnen(){
+  var knop=$('runAlles');
+  if(knop&&knop.disabled)return Promise.resolve();
+  var plan=[{v:'kort',naam:'Kort (reactief)'},{v:'lang',naam:'Lang (stabiel)'}];
+  var verseDataToken=function(){
+    return (typeof ALLE_ANALYSES!=='undefined'?ALLE_ANALYSES:[])
+      .reduce(function(m,d){ return Math.max(m,(d&&d._opgehaald)||0); },0);
+  };
+  var i=0;
+  if(knop){ knop.disabled=true; knop.textContent='Bezig\u2026'; }
+  function stap(){
+    if(i>=plan.length){
+      if(knop){ knop.disabled=false; knop.textContent='Screenen + vastleggen'; }
+      tStat('Alle horizonnen gescreend en vastgelegd.');
+      return Promise.resolve();
+    }
+    var hz=plan[i++];
+    $('horizon').value=hz.v;
+    if(typeof syncWeightUI==='function')syncWeightUI();
+    setStatus($('status'),'Horizon \u201c'+hz.naam+'\u201d screenen ('+i+' van '+plan.length+')\u2026',false);
+    var tokenVoor=verseDataToken();
+    return Promise.resolve().then(function(){ return run(); }).then(function(){
+      var tokenNa=verseDataToken();
+      if(tokenNa>tokenVoor&&(typeof CURRENT!=='undefined')&&CURRENT.length){
+        takeSnapshot();
+        tStat('Horizon \u201c'+hz.naam+'\u201d vastgelegd ('+i+'/'+plan.length+').');
+      }else{
+        tStat('Horizon \u201c'+hz.naam+'\u201d gaf geen nieuwe data \u2014 vastleggen overgeslagen, anders zou dezelfde kerndata dubbel tellen.',true);
+      }
+    }).catch(function(e){
+      tStat('Horizon \u201c'+hz.naam+'\u201d liep vast ('+((e&&(e.msg||e.message))||'onbekende fout')+') \u2014 doorgaan met de volgende.',true);
+    }).then(function(){ return new Promise(function(op){ setTimeout(op,250); }); })
+      .then(stap);
+  }
+  return stap();
+}
+if($('runAlles'))$('runAlles').onclick=runAllesHorizonnen;
 if($('aanbVervers'))$('aanbVervers').onclick=function(){renderAanbevelingen();};
 if($('aanbCsv'))$('aanbCsv').onclick=function(){exportAanbevelingenCsv();};
 document.querySelectorAll('.subtab').forEach(function(b){
